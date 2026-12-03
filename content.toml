@@ -1,0 +1,188 @@
+# Tout le contenu rédigé du site. Les publications, elles, viennent de HAL (voir README.md).
+# Chaque texte existe en deux versions, `en` et `fr`.
+# Les champs `where`, `lead` et `text` acceptent du HTML simple : <a href="…">, <em>, <strong>.
+
+[site]
+name = "Adrien Pichon"
+url = "https://anzury.github.io/ME/"   # adresse publique du site, avec la barre finale
+affiliation = "Lab-STICC, Université Bretagne Sud"
+idhal = "pichon-adrien"
+orcid = "0009-0005-8630-3962"
+github = "Anzury"
+# Champs facultatifs : laissés vides, ils n'apparaissent pas sur le site.
+email = "adrien.pichon@univ-ubs.fr"
+scholar = "https://scholar.google.com/citations?user=kWpCIe0AAAAJ"
+linkedin = ""   # adresse complète du profil LinkedIn
+cv = ""         # chemin d'un PDF placé dans static/, par exemple "static/cv.pdf"
+
+
+# ── En-tête ──────────────────────────────────────────────────────────────────
+
+[intro.en]
+role = "PhD student in operations research"
+where = '<a href="https://labsticc.fr/">Lab-STICC</a>, DECIDE team · <a href="https://www.univ-ubs.fr/">Université Bretagne Sud</a>, Lorient, France'
+lead = '''I work on algorithms for large-scale vehicle routing problems, where hybrid metaheuristics meet deep learning. My PhD, supervised by Marc Sevaux, Christine Solnon and Alexandru-Liviu Olteanu, is part of the <a href="https://anr.fr/Projet-ANR-22-CE22-0016">ANR project MAMUT</a>.'''
+description = "Adrien Pichon, PhD student in operations research at Lab-STICC, Université Bretagne Sud. Hybrid metaheuristics and deep learning for large-scale vehicle routing: publications, software and projects."
+contact = "Lab-STICC, Université Bretagne Sud, Lorient, France."
+
+[intro.fr]
+role = "Doctorant en recherche opérationnelle"
+where = '<a href="https://labsticc.fr/">Lab-STICC</a>, équipe DECIDE · <a href="https://www.univ-ubs.fr/">Université Bretagne Sud</a>, Lorient'
+lead = '''Je travaille sur des algorithmes pour les problèmes de tournées de véhicules de grande taille, à la rencontre des métaheuristiques hybrides et de l'apprentissage profond. Ma thèse, dirigée par Marc Sevaux, Christine Solnon et Alexandru-Liviu Olteanu, s'inscrit dans le <a href="https://anr.fr/Projet-ANR-22-CE22-0016">projet ANR MAMUT</a>.'''
+description = "Adrien Pichon, doctorant en recherche opérationnelle au Lab-STICC, Université Bretagne Sud. Métaheuristiques hybrides et apprentissage profond pour les tournées de véhicules de grande taille : publications, logiciels et projets."
+contact = "Lab-STICC, Université Bretagne Sud, Lorient."
+
+
+# ── Recherche ────────────────────────────────────────────────────────────────
+# `pubs` liste les identifiants HAL des publications liées à chaque axe.
+
+[research_intro]
+en = "Vehicle routing asks how a fleet of vehicles should serve a set of customers at the lowest cost. Hybrid Genetic Search (HGS) is one of the strongest methods for it on instances of limited to medium size. My work pushes it in two directions: towards much larger instances, and towards learned components that take over part of the computation."
+fr = "Les problèmes de tournées de véhicules demandent comment une flotte peut desservir un ensemble de clients au moindre coût. La recherche génétique hybride (Hybrid Genetic Search, HGS) est l'une des méthodes les plus performantes sur les instances de taille petite à moyenne. Mes travaux la poussent dans deux directions : vers des instances beaucoup plus grandes, et vers des composants appris qui prennent en charge une partie du calcul."
+
+[[research]]
+pubs = ["hal-05783850", "hal-05783793", "hal-04734742", "hal-04735172"]
+[research.en]
+title = "Learning to evaluate giant tours"
+text = "HGS evolves <em>giant tours</em>, that is, TSP solutions, and relies on the SPLIT algorithm to turn each one into a set of vehicle routes. With DeepHGS, a graph neural network is trained to predict the cost of the routing solution directly from the giant tour, so that SPLIT can be bypassed. The gain grows with richer problem variants, for which SPLIT becomes more expensive."
+[research.fr]
+title = "Apprendre à évaluer les tours géants"
+text = "HGS fait évoluer des <em>tours géants</em>, c'est-à-dire des solutions de voyageur de commerce, et s'appuie sur l'algorithme SPLIT pour transformer chacun d'eux en un ensemble de tournées. Avec DeepHGS, un réseau de neurones sur graphes est entraîné à prédire le coût de la solution de tournées directement à partir du tour géant, ce qui permet de se passer de SPLIT. Le gain augmente avec les variantes plus riches du problème, pour lesquelles SPLIT devient plus coûteux."
+
+[[research]]
+pubs = ["hal-05783870", "hal-05534857", "hal-05783898"]
+[research.en]
+title = "Hybrid Genetic Search at very large scale"
+text = "The CVRPLIB BKS challenge called for the best solutions to a new set of very large capacitated routing instances. Our solver extends HGS with a diversified initial population, a local search with adaptive cost controls, and a route-clustering step: strongly related customers are grouped into reduced sub-instances, solved independently by lightweight HGS runs in parallel, and the routes found are brought back into the full solution. AIR-HGS, presented at MIC 2026, makes this intensification and reconstruction asynchronous."
+[research.fr]
+title = "La recherche génétique hybride à très grande échelle"
+text = "Le CVRPLIB BKS challenge demandait les meilleures solutions pour un nouveau jeu d'instances de très grande taille du problème de tournées avec capacités. Notre solveur étend HGS avec une population initiale diversifiée, une recherche locale à contrôle adaptatif des coûts et une étape de regroupement de tournées : les clients fortement liés sont réunis en sous-instances réduites, résolues indépendamment et en parallèle par des HGS allégés, puis les tournées obtenues sont réintégrées dans la solution complète. AIR-HGS, présenté à MIC 2026, rend cette intensification et cette reconstruction asynchrones."
+
+[[research]]
+pubs = ["hal-05629810"]
+[research.en]
+title = "Open, reproducible routing benchmarks"
+text = '''<a href="https://mamut-routing.univ-ubs.fr/">MAMUT-routing</a> is an open-source benchmark repository and tool suite for routing research. It brings together historical benchmark families, best-known solutions, objective conventions, and licensing and provenance metadata, along with new instances generated from OpenStreetMap, so that computational experiments can be reproduced and compared on the same footing.'''
+[research.fr]
+title = "Des benchmarks ouverts et reproductibles"
+text = '''<a href="https://mamut-routing.univ-ubs.fr/">MAMUT-routing</a> est un dépôt de benchmarks et une suite d'outils libres pour la recherche sur les tournées de véhicules. Il rassemble les familles d'instances historiques, les meilleures solutions connues, les conventions de calcul de l'objectif et les métadonnées de licence et de provenance, ainsi que de nouvelles instances générées à partir d'OpenStreetMap, afin que les expériences numériques puissent être reproduites et comparées sur les mêmes bases.'''
+
+
+# ── Compléments aux publications ─────────────────────────────────────────────
+# Ce que HAL ne sait pas : un nom court pour les renvois, des liens en plus (diapositives, vidéo…).
+#
+#   [pubs."hal-01234567"]
+#   short = "EURO 2024"
+#   links = [{ label = "Slides", url = "static/slides-euro2024.pdf" }]
+
+[pubs."hal-04734742"]
+short = "EURO 2024"
+
+
+# ── Projets ──────────────────────────────────────────────────────────────────
+# Le libellé d'un lien peut être une chaîne (commune aux deux langues) ou une table { en = …, fr = … }.
+
+[[projects]]
+name = "MAMUT-routing"
+tech = ["Python", "Julia"]
+links = [
+  { label = { en = "Website", fr = "Site" }, url = "https://mamut-routing.univ-ubs.fr/" },
+  { label = "GitHub", url = "https://github.com/ANR-MAMUT/MAMUT-routing" },
+  { label = "HAL", url = "https://hal.science/hal-05629810" },
+]
+[projects.en]
+kind = "Research software"
+text = "Benchmark repository and tool suite for vehicle routing research, built within the ANR project MAMUT: curated instance families and best-known solutions for CVRP, VRPTW and their time-dependent variants, an instance generator based on OpenStreetMap, and a website to browse and visualise instances and validate solutions."
+[projects.fr]
+kind = "Logiciel de recherche"
+text = "Dépôt de benchmarks et suite d'outils pour la recherche sur les tournées de véhicules, construits dans le cadre du projet ANR MAMUT : des familles d'instances et leurs meilleures solutions connues pour le CVRP, le VRPTW et leurs variantes dépendantes du temps, un générateur d'instances fondé sur OpenStreetMap et un site pour parcourir et visualiser les instances et valider des solutions."
+
+[[projects]]
+name = "LogiViz"
+tech = ["TypeScript", "Astro", "WebGPU"]
+links = [
+  { label = { en = "Website", fr = "Site" }, url = "https://anzury.github.io/LogiViz/" },
+  { label = "GitHub", url = "https://github.com/Anzury/LogiViz" },
+]
+[projects.en]
+kind = "Science outreach"
+text = "An educational website, in French, on the algorithms behind logistics. Eight step-by-step chapters go from a single truck and the nearest-neighbour heuristic to local search, simulated annealing, time windows, large neighbourhood search, branch and bound and real street networks, all played out on a 3D model that the reader can manipulate."
+[projects.fr]
+kind = "Vulgarisation"
+text = "Un site éducatif sur les algorithmes de la logistique. Huit chapitres pas à pas vont d'un seul camion et du plus proche voisin à la recherche locale, au recuit simulé, aux créneaux horaires, à la recherche à grand voisinage, à la séparation et évaluation et aux réseaux de rues réels, le tout sur une maquette en 3D que l'on peut manipuler."
+
+[[projects]]
+name = "MOMeta"
+tech = ["Julia"]
+links = [
+  { label = "GitHub", url = "https://github.com/Anzury/MOMeta_M2_ORO" },
+]
+[projects.en]
+kind = "Master's project"
+text = "Course project in multi-objective metaheuristics: a scatter search that combines GRASP construction and tabu search for a concentrator location problem, alongside an exact model."
+[projects.fr]
+kind = "Projet de master"
+text = "Projet du cours de métaheuristiques multi-objectif : une recherche dispersée (scatter search) qui combine construction GRASP et recherche tabou pour un problème de localisation de concentrateurs, accompagnée d'un modèle exact."
+
+
+# ── Parcours ─────────────────────────────────────────────────────────────────
+
+[[background]]
+[background.en]
+period = "2024 – present"
+title = "PhD in computer science"
+place = "Lab-STICC, DECIDE team · Université Bretagne Sud, Lorient"
+text = '''Thesis: <a href="https://theses.fr/s395859"><em>Machine learning and metaheuristics for urban transportation</em></a>, supervised by Marc Sevaux, Christine Solnon and Alexandru-Liviu Olteanu, within the ANR project MAMUT (ANR-22-CE22-0016).'''
+[background.fr]
+period = "Depuis 2024"
+title = "Doctorat en informatique"
+place = "Lab-STICC, équipe DECIDE · Université Bretagne Sud, Lorient"
+text = '''Thèse : <a href="https://theses.fr/s395859"><em>Machine learning et métaheuristiques pour les problèmes de transport en zone urbaine</em></a>, dirigée par Marc Sevaux, Christine Solnon et Alexandru-Liviu Olteanu, dans le cadre du projet ANR MAMUT (ANR-22-CE22-0016).'''
+
+[[background]]
+[background.en]
+period = "Feb – Jul 2024"
+title = "Master's research internship"
+place = "Lab-STICC · Université Bretagne Sud, Lorient"
+text = "End-of-studies internship on the ANR project MAMUT: first work on deep learning inside Hybrid Genetic Search, presented at MIC 2024 and EURO 2024."
+[background.fr]
+period = "Févr. – juil. 2024"
+title = "Stage de fin d'études de master"
+place = "Lab-STICC · Université Bretagne Sud, Lorient"
+text = "Stage sur le projet ANR MAMUT : premiers travaux sur l'apprentissage profond dans la recherche génétique hybride, présentés à MIC 2024 et EURO 2024."
+
+[[background]]
+[background.en]
+period = "2021 – 2024"
+title = "Master's degree in computer science, operations research track (ORO)"
+place = "Nantes Université"
+text = ""
+[background.fr]
+period = "2021 – 2024"
+title = "Master informatique, parcours Optimisation en recherche opérationnelle (ORO)"
+place = "Nantes Université"
+text = ""
+
+[[background]]
+[background.en]
+period = "2019 – 2021"
+title = "Bachelor's degree in mathematics and computer science"
+place = "Université Bretagne Sud, Vannes"
+text = ""
+[background.fr]
+period = "2019 – 2021"
+title = "Licence de mathématiques et informatique"
+place = "Université Bretagne Sud, Vannes"
+text = ""
+
+[[background]]
+[background.en]
+period = "2017 – 2019"
+title = "Preparatory classes for engineering schools (PCSI/PSI)"
+place = "Lycée Dupuy de Lôme, Lorient"
+text = ""
+[background.fr]
+period = "2017 – 2019"
+title = "Classes préparatoires aux grandes écoles (PCSI/PSI)"
+place = "Lycée Dupuy de Lôme, Lorient"
+text = ""

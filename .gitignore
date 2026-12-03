@@ -1,0 +1,5 @@
+dist/
+__pycache__/
+
+# Documents de travail personnels : jamais publiés (le dépôt est public).
+docs/

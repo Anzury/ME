@@ -1,0 +1,178 @@
+[
+  {
+    "id": "hal-05783870",
+    "type": "COMM",
+    "proceedings": true,
+    "title": "CVRPLIB BKS Challenge: attempt, defeat and feedback",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru-Liviu Olteanu",
+      "Marc Sevaux",
+      "Christine Solnon"
+    ],
+    "date": "2026-06-08",
+    "venue": "MIC 2026 - 16th Metaheuristics International Conference",
+    "place": "Ischia, Italy",
+    "url": "https://hal.science/hal-05783870",
+    "pdf": "",
+    "doi": "",
+    "code": "",
+    "note": "Talk: \"AIR-HGS: Asynchronous intensification and reconstruction for large-scale CVRP\". Proceedings to appear.",
+    "abstract": "This short paper describes the contribution of the MAMUT project to the CVRPLIB BKS challenge, dedicated to the capacitated vehicle routing problem, and offers an analysis of the results achieved by our approach and by the other competitors. Our approach builds upon the Hybrid Genetic Search (HGS) framework and incorporates a clustering mechanism designed to partition the customer set into subsets of strongly related nodes. Each subset defines a reduced CVRP sub-instance, which is independently solved using lightweight HGS configurations. The underlying rationale is to exploit the high solution quality and robustness of HGS solutions on instances of limited to medium size. These solutions generate high-quality local structures that can be reintegrated into the solution of the original large-scale instance. The method is naturally amenable to parallel execution, as sub-instances are solved independently, enabling substantial reductions in wall-clock solving time.",
+    "bibtex": "@inproceedings{pichon:hal-05783870,\n  TITLE = {{CVRPLIB BKS Challenge: attempt, defeat and feedback}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru-Liviu and Sevaux, Marc and Solnon, Christine},\n  URL = {https://hal.science/hal-05783870},\n  NOTE = {Talk: ''AIR-HGS: Asynchronous intensification and reconstruction for large-scale CVRP''. Proceedings to appear.},\n  BOOKTITLE = {{Proceedings of the 16th Metaheuristics International Conference (MIC 2026)}},\n  ADDRESS = {Ischia, Italy},\n  YEAR = {2026},\n  MONTH = Jun,\n  KEYWORDS = {hybrid genetic search ; challenge ; best-known solutions ; CVRPLIB ; CVRP},\n  HAL_ID = {hal-05783870},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-05534857",
+    "type": "COMM",
+    "proceedings": true,
+    "title": "CVRPLIB BKS challenge: The MAMUT approach",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru Olteanu",
+      "Marc Sevaux",
+      "Christine Solnon"
+    ],
+    "date": "2026-02-24",
+    "venue": "ROADEF 2026",
+    "place": "Tours, France",
+    "url": "https://hal.science/hal-05534857",
+    "pdf": "https://hal.science/hal-05534857/document",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "This work presents the contribution of the MAMUT project to the CVRPLIB BKS challenge, which called for high-quality solutions on a new set of very large Capacitated Vehicle Routing Problem (CVRP) instances. Our solver builds on the Hybrid Genetic Search (HGS) framework and adds three components aimed at improving time-to-quality and robustness across instance sizes: a diversified population initialization scheme, a route-clustering intensification operator solved by lightweight sub-HGS runs in parallel, and an extended local search with adaptive cost controls.",
+    "bibtex": "@inproceedings{pichon:hal-05534857,\n  TITLE = {{CVRPLIB BKS challenge: The MAMUT approach}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru and Sevaux, Marc and Solnon, Christine},\n  URL = {https://hal.science/hal-05534857},\n  BOOKTITLE = {{ROADEF 2026}},\n  ADDRESS = {Tours, France},\n  ORGANIZATION = {{Universit{\\'e} de Tours [UT]}},\n  HAL_LOCAL_REFERENCE = {118347},\n  YEAR = {2026},\n  MONTH = Feb,\n  KEYWORDS = {heuristics ; best known solution ; CVRPLIB ; vehicle routing problem},\n  PDF = {https://hal.science/hal-05534857v1/file/ROADEF2026.pdf},\n  HAL_ID = {hal-05534857},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-05783898",
+    "type": "REPORT",
+    "proceedings": false,
+    "title": "A Two-Staged Hybrid Genetic Search with Route-Clustering Intensification for the CVRPLIB BKS Challenge",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru-Liviu Olteanu",
+      "Marc Sevaux",
+      "Christine Solnon"
+    ],
+    "date": "2026-01-04",
+    "venue": "",
+    "place": "",
+    "url": "https://hal.science/hal-05783898",
+    "pdf": "https://hal.science/hal-05783898/document",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "This report describes a CVRP solver developed with the objective of producing competitive best-known solutions (BKS) for standard benchmarks, in the spirit of the CVRPLIB BKS challenge. The method builds on the Hybrid Genetic Search (HGS) framework of Vidal et al. and adds three practical components aimed at improving time-to-quality and robustness across instance sizes: a diversified population initialization scheme, a route-clustering intensification operator solved by lightweight sub-HGS runs in parallel, and an extended local search with adaptive cost controls. The resulting solver preserves the overall HGS lifecycle while improving exploration and regional intensification on large instances.",
+    "bibtex": "@techreport{pichon:hal-05783898,\n  TITLE = {{A Two-Staged Hybrid Genetic Search with Route-Clustering Intensification for the CVRPLIB BKS Challenge}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru-Liviu and Sevaux, Marc and Solnon, Christine},\n  URL = {https://hal.science/hal-05783898},\n  INSTITUTION = {{Universit{\\'e} Bretagne Sud}},\n  YEAR = {2026},\n  MONTH = Jan,\n  KEYWORDS = {CVRP ; hybrid genetic search ; best-known solutions ; clustering ; parallel computing},\n  PDF = {https://hal.science/hal-05783898v1/file/Pichon_CVRPLIB_BKS_report.pdf},\n  HAL_ID = {hal-05783898},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-05783850",
+    "type": "COMM",
+    "proceedings": false,
+    "title": "From TSP to VRP with deep learning",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru-Liviu Olteanu",
+      "Marc Sevaux",
+      "Christine Solnon"
+    ],
+    "date": "2025-06-22",
+    "venue": "EURO 2025 - 34th European Conference on Operational Research",
+    "place": "Leeds, United Kingdom",
+    "url": "https://hal.science/hal-05783850",
+    "pdf": "",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "In this work, we investigate converting solutions from the Traveling Salesman Problem (TSP), which involves identifying the shortest route passing exactly once through every node, into solutions suitable for Vehicle Routing Problems (VRPs). VRPs extend the TSP by adding restrictions such as limited vehicle capacities or specific delivery schedules, dramatically increasing the complexity. Due to the impracticality of exact optimization methods for large-scale problems, researchers typically employ heuristic approaches (like nearest neighbor or Clarke-Wright) or more advanced metaheuristics (such as Genetic Algorithms or Tabu Search) to achieve solutions close to optimal. Our approach integrates deep learning techniques into the well-known Hybrid Genetic Search (HGS) framework, which is heavily reliant on the SPLIT method. We introduce a neural regression model designed to predict VRP solution costs directly from existing TSP solutions, thus allowing to bypass the SPLIT computations, which is especially beneficial for complex VRP variations. Inspired by advanced Graph Neural Networks (GNNs), our proposed method, named DeepHGS, efficiently captures graph structures and enables fast inference using GPU acceleration. This novel combination significantly improves computational speed, demonstrating strong potential in tackling large and intricate vehicle routing scenarios.",
+    "bibtex": "@inproceedings{pichon:hal-05783850,\n  TITLE = {{From TSP to VRP with deep learning}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru-Liviu and Sevaux, Marc and Solnon, Christine},\n  URL = {https://hal.science/hal-05783850},\n  BOOKTITLE = {{EURO 2025 - 34th European Conference on Operational Research}},\n  ADDRESS = {Leeds, United Kingdom},\n  ORGANIZATION = {{University of Leeds}},\n  YEAR = {2025},\n  MONTH = Jun,\n  KEYWORDS = {split ; graph neural networks ; deep learning ; hybrid genetic search ; vehicle routing problem},\n  HAL_ID = {hal-05783850},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-05783793",
+    "type": "COMM",
+    "proceedings": false,
+    "title": "Learn to morphism from TSP to VRP",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru-Liviu Olteanu",
+      "Marc Sevaux",
+      "Christine Solnon"
+    ],
+    "date": "2025-02-26",
+    "venue": "ROADEF 2025 - 26e congrès annuel de la Société Française de Recherche Opérationnelle et d'Aide à la Décision",
+    "place": "Champs-sur-Marne, France",
+    "url": "https://hal.science/hal-05783793",
+    "pdf": "",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "Within the MAMUT project (Machine learning And Matheuristics algorithms for Urban Transportation), the study of the Hybrid Genetic Search (HGS) algorithm, and in particular Thibaut Vidal's implementation for the Capacitated Vehicle Routing Problem (CVRP), led to a new approach. HGS relies on the SPLIT algorithm, which enables transitions between the solution spaces of the Traveling Salesman Problem (TSP) and of the VRP. We propose to train a deep learning regression model that directly estimates the cost of a VRP solution from a TSP solution. This approach could remove the need for SPLIT, whose computational complexity grows polynomially for more complex VRP variants, thereby improving the performance of the HGS framework and its adaptability to other problem variants. Building on graph regression with graph neural networks, inspired by transformer- and GNN-based approaches for routing problems, we propose the DeepHGS framework.",
+    "bibtex": "@inproceedings{pichon:hal-05783793,\n  TITLE = {{Learn to morphism from TSP to VRP}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru-Liviu and Sevaux, Marc and Solnon, Christine},\n  URL = {https://hal.science/hal-05783793},\n  BOOKTITLE = {{ROADEF 2025 - 26e congr{\\`e}s annuel de la Soci{\\'e}t{\\'e} Fran{\\c c}aise de Recherche Op{\\'e}rationnelle et d'Aide {\\`a} la D{\\'e}cision}},\n  ADDRESS = {Champs-sur-Marne, France},\n  ORGANIZATION = {{{\\'E}cole nationale des ponts et chauss{\\'e}es}},\n  YEAR = {2025},\n  MONTH = Feb,\n  KEYWORDS = {heuristics ; deep learning ; graph neural networks ; vehicle routing problem ; optimization ; operations research},\n  HAL_ID = {hal-05783793},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-05629810",
+    "type": "SOFTWARE",
+    "proceedings": false,
+    "title": "MAMUT-routing",
+    "authors": [
+      "Adrien Pichon",
+      "Florian Rascoussier",
+      "Marc Sevaux",
+      "Alexandru-Liviu Olteanu",
+      "Christine Solnon",
+      "Romain Billot"
+    ],
+    "date": "2024-10-07",
+    "venue": "",
+    "place": "",
+    "url": "https://hal.science/hal-05629810",
+    "pdf": "",
+    "doi": "",
+    "code": "https://github.com/ANR-MAMUT/MAMUT-routing",
+    "note": "",
+    "abstract": "MAMUT-routing is an open-source and open-science benchmark repository and tool suite for routing research, with an initial focus on CVRP and VRPTW benchmarks. It curates historical benchmark families, best-known solutions, objective conventions, licensing and provenance metadata, and generated OpenStreetMap-based instances into a reproducible benchmark-as-contract infrastructure. The project provides both machine-readable benchmark artifacts and a browsable static website with visualization and validation-oriented tooling, supporting reproducible computational experiments in Operations Research, Computer Science, and Applied Algorithmics.",
+    "bibtex": "@softwareversion{pichon:hal-05629810v1,\n  TITLE = {{MAMUT-routing}},\n  AUTHOR = {Pichon, Adrien and Rascoussier, Florian and Sevaux, Marc and Olteanu, Alexandru-Liviu and Solnon, Christine and Billot, Romain},\n  URL = {https://hal.science/hal-05629810},\n  NOTE = {},\n  INSTITUTION = {{INSA Lyon ; CITI - CITI Centre of Innovation in Telecommunications and Integration of services ; Lab-STICC ; IMT Atlantique ; Universit{\\'e} Bretagne Sud}},\n  YEAR = {2024},\n  MONTH = Oct,\n  SWHID = {swh:1:dir:94b1774cce3e96fe268eb01a39eaae26f7246bf0;origin=https://github.com/ANR-MAMUT/MAMUT-routing;visit=swh:1:snp:3cb8f1ab10390a27545f3a5d6bf3f27ebfab5ec6;anchor=swh:1:rev:e60f7d85a35ec685e7513c3f36b161a34a617777},\n  VERSION = {0.1.0},\n  REPOSITORY = {https://github.com/ANR-MAMUT/MAMUT-routing},\n  LICENSE = {MIT License ; Creative Commons Attribution Non Commercial 4.0 International ; ODC Open Database License v1.0},\n  KEYWORDS = {research dataset ; benchmarking ; CVRP ; VRPTW ; reproducibility ; vehicle routing problem ; routing ; solution validation ; benchmark curation ; research software ; urban logistics ; OSM ; OpenStreetMap ; benchmark contracts ; optimization benchmarks ; open science ; BKS ; best-known solutions},\n  HAL_ID = {hal-05629810},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-04734742",
+    "type": "COMM",
+    "proceedings": false,
+    "title": "Deep Learning Based Hybrid Genetic Algorithm for the CVRP",
+    "authors": [
+      "Adrien Pichon",
+      "Marc Sevaux",
+      "Alexandru-Liviu Olteanu"
+    ],
+    "date": "2024-06-30",
+    "venue": "33rd European Conference on Operational Research",
+    "place": "Copenhagen, Denmark",
+    "url": "https://hal.science/hal-04734742",
+    "pdf": "",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "Over the last years, hybrid genetic search (HGS) algorithms for the vehicle routing problem (VRP) and its variants have demonstrated encouraging results in particular with the use of a route-first-cluster-second heuristic. As an individual is represented by a “grand tour” (TSP Solution), the advantages of this method are an easiness regarding the population management and crossover operators combined with an optimal split method for the transition from an individual to a full solution. The goal is to improve the efficiency of this method using a trained deep learning model to identify good individuals in the population, thus avoiding the need to switch search space and saving computational time. To this end, a reverse split method is used to switch freely between population and solution space to train the deep learning model using cost evaluation and feature extraction.",
+    "bibtex": "@inproceedings{pichon:hal-04734742,\n  TITLE = {{Deep Learning Based Hybrid Genetic Algorithm for the CVRP}},\n  AUTHOR = {Pichon, Adrien and Sevaux, Marc and Olteanu, Alexandru-Liviu},\n  URL = {https://hal.science/hal-04734742},\n  BOOKTITLE = {{33rd European Conference on Operational Research}},\n  ADDRESS = {Copenhagen, Denmark},\n  ORGANIZATION = {{EURO}},\n  YEAR = {2024},\n  MONTH = Jun,\n  KEYWORDS = {Transportation, Metaheuristics, Artificial Intelligence},\n  HAL_ID = {hal-04734742},\n  HAL_VERSION = {v1},\n}"
+  },
+  {
+    "id": "hal-04735172",
+    "type": "COMM",
+    "proceedings": false,
+    "title": "Improving Hybrid-Genetic-Search for the Capacited Vehicle Routing Problem : a deep learning approach",
+    "authors": [
+      "Adrien Pichon",
+      "Alexandru-Liviu Olteanu",
+      "Marc Sevaux"
+    ],
+    "date": "2024-06-04",
+    "venue": "Proceedings of the 15th Metaheuristics International Conference (MIC´2024)",
+    "place": "Lorient, France",
+    "url": "https://hal.science/hal-04735172",
+    "pdf": "",
+    "doi": "",
+    "code": "",
+    "note": "",
+    "abstract": "Over the last years, hybrid genetic search (HGS) algorithms for the VRP and its variants have demonstrated encouraging results in particular with the use of a route-first-cluster-second heuristic. As an individual is represented by a “giant tour” (TSP Solution) in this method, the advantages are an easiness regarding the population management and crossover operators combined with an optimal split method for the transition from an individual to a VRP solution. In parallel progress in optimization using deep learning model have been significants, especially for the vehicle routing problem (VRP). The goal is to improve the efficiency of HGS by taking advantage of deep learning methods to evaluate cost directly on an individual, thus avoiding the need to switch search space and saving computational time. To this end, a reverse split method is used to switch freely between population and solution space to train the deep learning model using cost evaluation and feature extraction.",
+    "bibtex": "@inproceedings{pichon:hal-04735172,\n  TITLE = {{Improving Hybrid-Genetic-Search for the Capacited Vehicle Routing Problem : a deep learning approach}},\n  AUTHOR = {Pichon, Adrien and Olteanu, Alexandru-Liviu and Sevaux, Marc},\n  URL = {https://hal.science/hal-04735172},\n  BOOKTITLE = {{Proceedings of the 15th Metaheuristics International Conference (MIC'2024)}},\n  ADDRESS = {Lorient, France},\n  YEAR = {2024},\n  MONTH = Jun,\n  KEYWORDS = {Transportation ; Metaheurisitics ; Artificial Inteligence},\n  HAL_ID = {hal-04735172},\n  HAL_VERSION = {v1},\n}"
+  }
+]

@@ -1,0 +1,420 @@
+/* Feuille de style unique du site.
+   Chaque couleur est définie une seule fois, en clair puis en sombre, avec light-dark(). */
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#faf9f6, #121417);
+  --surface: light-dark(#ffffff, #1a1d22);
+  --text: light-dark(#1c1e22, #e9e7e2);
+  --muted: light-dark(#5f6672, #9aa2ad);
+  --line: light-dark(#e3e0d8, #2b3038);
+  --accent: light-dark(#c2410c, #f4845f);
+  --accent-soft: light-dark(#fbeee6, #2b1e19);
+  --route-2: light-dark(#1f6f8b, #6cbcd4);
+  --route-3: light-dark(#9a9fa8, #5d6570);
+
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --header-height: 3.5rem;
+}
+
+/* Thème choisi à la main avec le bouton de l'en-tête (voir site.js). */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--header-height) + 1.5rem);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1.0625rem/1.65 var(--sans);
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4, p, ul, ol, figure { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+a:hover { text-decoration-color: currentColor; }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.wrap {
+  max-width: 66rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 20;
+  padding: 0.5rem 0.9rem;
+  background: var(--text);
+  color: var(--bg);
+  border-radius: 6px;
+}
+.skip:focus { top: 0.6rem; }
+
+
+/* ── En-tête de page ─────────────────────────────────────────────────────── */
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  min-height: var(--header-height);
+}
+
+.brand {
+  margin-right: auto;
+  color: var(--text);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.bar nav { display: flex; gap: 1.4rem; }
+.bar nav a, .lang {
+  color: var(--muted);
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+.bar nav a:hover, .lang:hover { color: var(--accent); }
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-left: 1.2rem;
+  border-left: 1px solid var(--line);
+}
+.lang {
+  font: 500 0.8rem var(--mono);
+  text-transform: uppercase;
+}
+.theme-toggle {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.theme-toggle:hover { color: var(--accent); }
+html:not(.js) .theme-toggle { display: none; }
+
+
+/* ── Présentation ────────────────────────────────────────────────────────── */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(2rem, 5vw, 4rem);
+  padding-block: clamp(3rem, 8vw, 5.5rem);
+}
+
+.role {
+  margin-bottom: 0.9rem;
+  color: var(--accent);
+  font: 500 0.85rem var(--mono);
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 6.5vw, 4rem);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.where {
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.98rem;
+}
+.where a { color: inherit; }
+
+.lead {
+  margin-top: 1.5rem;
+  max-width: 34rem;
+  font-size: 1.2rem;
+  line-height: 1.55;
+}
+
+.profile-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.4rem;
+  margin-top: 1.6rem;
+  font: 500 0.88rem var(--mono);
+}
+
+.hero-figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.hero-figure figcaption {
+  margin-top: 0.8rem;
+  color: var(--muted);
+  font: 0.74rem/1.5 var(--mono);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.route {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  /* Chaque tournée se trace à l'ouverture de la page, l'une après l'autre. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 1.3s ease-out forwards;
+  animation-delay: calc(var(--i) * 110ms);
+}
+.route.r1 { stroke: var(--route-2); }
+.route.r2 { stroke: var(--route-3); }
+.customers { fill: var(--text); }
+.depot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+
+/* ── Rubriques ───────────────────────────────────────────────────────────── */
+
+.section {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: 2.5rem;
+  padding-block: 3.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.section > h2 {
+  position: sticky;
+  top: calc(var(--header-height) + 1.5rem);
+  align-self: start;
+  padding-top: 0.3rem;
+  color: var(--muted);
+  font: 500 0.78rem var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.section-body { max-width: 46rem; }
+.section-body h3 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.section-intro { font-size: 1.1rem; }
+.section-note { color: var(--muted); font-size: 0.92rem; }
+
+.tag {
+  color: var(--muted);
+  font: 500 0.72rem var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Petits boutons : liens d'une publication, renvois, résumé et BibTeX. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+}
+.chips-label {
+  margin-right: 0.4rem;
+  color: var(--muted);
+  font: 0.78rem var(--mono);
+}
+.chip {
+  padding: 0.32rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: 500 0.76rem/1.2 var(--mono);
+  text-decoration: none;
+  cursor: pointer;
+}
+.chip:hover, .chip[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.chip[aria-expanded="true"] { background: var(--accent-soft); }
+html:not(.js) .toggle, html:not(.js) .copy { display: none; }
+
+
+/* ── Recherche, projets ──────────────────────────────────────────────────── */
+
+.thread, .project { margin-top: 2.4rem; }
+.thread > p:not(.chips), .project > p:not(.tag):not(.chips) { margin-top: 0.5rem; }
+.project:first-child { margin-top: 0; }
+.project h3 { margin-top: 0.15rem; }
+
+
+/* ── Publications ────────────────────────────────────────────────────────── */
+
+.section-body .year {
+  margin-top: 2.4rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font: 500 0.95rem var(--mono);
+  letter-spacing: 0.04em;
+}
+
+.pub {
+  padding-block: 1.3rem;
+  scroll-margin-top: calc(var(--header-height) + 1.5rem);
+}
+.pub + .pub { border-top: 1px dashed var(--line); }
+/* Publication atteinte par un renvoi depuis la rubrique Recherche. */
+.pub:target {
+  margin-inline: -0.9rem;
+  padding-inline: 0.9rem;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  border-top-color: transparent;
+}
+.pub:target + .pub { border-top-color: transparent; }
+
+.pub-meta {
+  color: var(--muted);
+  font: 0.76rem var(--mono);
+}
+.pub h4 {
+  margin-top: 0.3rem;
+  font-size: 1.08rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.pub h4 a { color: var(--text); text-decoration: none; }
+.pub h4 a:hover { color: var(--accent); }
+.pub-authors { margin-top: 0.3rem; font-size: 0.96rem; }
+.pub-venue, .pub-note { color: var(--muted); font-size: 0.93rem; }
+.pub-note { font-style: italic; }
+
+.panel {
+  margin-top: 0.8rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.93rem;
+}
+.js .panel:not(.open) { display: none; }
+.panel pre {
+  margin: 0;
+  overflow-x: auto;
+  font: 0.78rem/1.6 var(--mono);
+}
+.panel .copy { margin-top: 0.8rem; }
+
+
+/* ── Parcours ────────────────────────────────────────────────────────────── */
+
+.timeline li {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: 1rem;
+  padding-block: 1.1rem;
+}
+.timeline li:first-child { padding-top: 0; }
+.timeline li + li { border-top: 1px dashed var(--line); }
+.period {
+  padding-top: 0.2rem;
+  color: var(--muted);
+  font: 0.82rem var(--mono);
+}
+.place { color: var(--muted); font-size: 0.95rem; }
+.timeline .place + p { margin-top: 0.4rem; }
+
+#contact .profile-links { margin-top: 0.8rem; }
+
+
+/* ── Pied de page ────────────────────────────────────────────────────────── */
+
+.site-footer {
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font: 0.76rem var(--mono);
+}
+
+
+/* ── Petits écrans ───────────────────────────────────────────────────────── */
+
+@media (max-width: 52rem) {
+  :root { --header-height: 5.6rem; }
+  .bar { flex-wrap: wrap; gap: 0 1rem; padding-block: 0.6rem; }
+  .bar nav {
+    order: 3;
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.4rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .bar nav a { font-size: 0.82rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero-figure { max-width: 26rem; }
+  .section { grid-template-columns: minmax(0, 1fr); gap: 1.4rem; padding-block: 2.6rem; }
+  .section > h2 { position: static; }
+  .timeline li { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .route { animation: none; stroke-dashoffset: 0; }
+}
+
+@media print {
+  .site-header, .skip, .toggle, .copy, .hero-figure { display: none; }
+  .js .panel:not(.open) { display: none; }
+  .hero { grid-template-columns: 1fr; padding-block: 1rem; }
+  .section { grid-template-columns: 1fr; gap: 0.8rem; padding-block: 1.2rem; }
+  .section > h2 { position: static; }
+  .route { animation: none; stroke-dashoffset: 0; }
+}
