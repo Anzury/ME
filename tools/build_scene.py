@@ -7,7 +7,7 @@
 
     uv run tools/build_scene.py --mamut-root ~/code/MAMUT-routing
 
-L'instance est générée et résolue avec MAMUT-routing-tools (`mamut-tools generate single`, puis
+L'instance est générée et résolue avec MAMUT-routing-tools (son générateur d'instance, puis
 `mamut-tools solve`), et les tournées suivent les rues grâce à son moteur de graphe routier. La ville
 vient de deux sources ouvertes : les bâtiments et leurs hauteurs de la BD TOPO de l'IGN, le trait de
 côte, l'eau, les espaces verts, les rues et les voies ferrées d'OpenStreetMap.
@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "static" / "scene"
 CACHE = ROOT / ".cache" / "scene"
 
-# L'instance : ces paramètres sont ceux de `mamut-tools generate single` et `mamut-tools solve`.
+# L'instance : ces paramètres sont ceux du générateur de MAMUT-routing-tools et de `mamut-tools solve`.
 INSTANCE = {
     "city": "Lorient",
     "n": 100,
@@ -50,15 +50,19 @@ INSTANCE = {
     "seed": 56,
     "avg_route_size": 3,
     "depot_mode": "center",
+    # Faux : un client se rattache au point de rue le plus proche de lui, et non au carrefour le plus
+    # proche. Les tournées s'arrêtent alors devant chaque client (l'option « only intersections » de
+    # l'interface de MAMUT-routing-tools, décochée).
+    "only_intersections": False,
     "metric": "fastest",  # coût d'un arc : le temps de trajet, en secondes
     "solver_seed": 1,
     "time_limit_s": 30,
 }
 
-# L'emprise des données téléchargées : Lorient et les communes voisines, un peu plus de sept
-# kilomètres autour de la solution. La scène elle-même est un disque découpé dans cette emprise
-# (voir scene_disc).
-SCENE = {"south": 47.686, "west": -3.481, "north": 47.825, "east": -3.276}
+# L'emprise des données téléchargées : Lorient et les communes voisines, près de neuf kilomètres
+# autour du centre de la ville. La scène elle-même est un disque découpé dans cette emprise (voir
+# scene_disc) : il y tient tant que le centre de la solution reste à un kilomètre de celui de la ville.
+SCENE = {"south": 47.676, "west": -3.496, "north": 47.835, "east": -3.261}
 # Rayon du disque de ville, en mètres, autour du centre de la solution. static/map.js empêche la
 # caméra de voir au-delà : ce rayon fixe donc aussi jusqu'où la vue peut reculer. À 7,5 km, un écran
 # large voit la solution entière en vue d'ensemble.
@@ -77,6 +81,8 @@ LAT0 = (SCENE["south"] + SCENE["north"]) / 2
 KX = math.radians(1) * EARTH_RADIUS * math.cos(math.radians(LAT0))
 KY = math.radians(1) * EARTH_RADIUS
 
+# Les programmes lancés par ce script échangent leurs textes en UTF-8, quel que soit le système.
+UTF8 = {**os.environ, "PYTHONUTF8": "1"}
 USER_AGENT = "scene-builder/1.0"
 OVERPASS = (
     "https://overpass-api.de/api/interpreter",
@@ -189,31 +195,49 @@ def arc_limits(roads, arc):
 
 def stage_instance(mamut_root, out_path, resolve):
     """Génère l'instance, la résout et trace chaque arc de la solution sur le graphe routier."""
+    from mamut_routing_tools.generation.single import GenerationRequest, generate_single_instance
     from mamut_routing_tools.geometry.materialize import (
         candidate_route_segment,
         graph_node_maps,
         node_coordinates_map,
     )
     from mamut_routing_tools.roadgraph.build import load_road_graph, road_graph_candidates
+    from mamut_routing_tools.workspace import instances_dir, resolve_workspace
 
-    tools = Path(sys.executable).with_name("mamut-tools")
+    # `mamut-tools` est à côté de Python dans l'environnement ; sous Windows, il porte une extension.
+    tools = next(
+        path
+        for path in (Path(sys.executable).with_name(name) for name in ("mamut-tools", "mamut-tools.exe"))
+        if path.exists()
+    )
     osm_path = mamut_root / "osmdata" / f"{INSTANCE['city']}.osm"
     workspace = CACHE / "workspace"
 
     def run(*command):
-        result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
+        result = subprocess.run(
+            [str(part) for part in command], capture_output=True, text=True, encoding="utf-8", env=UTF8
+        )
         if result.returncode != 0:
             sys.exit(f"{' '.join(str(part) for part in command)}\n{result.stderr}")
         return result.stdout
 
-    generated = json.loads(
-        run(
-            tools, "generate", "single", INSTANCE["city"],
-            "--n", INSTANCE["n"], "--method", INSTANCE["method"], "--seed", INSTANCE["seed"],
-            "--avg-route-size", INSTANCE["avg_route_size"], "--depot-mode", INSTANCE["depot_mode"],
-            "--osm-path", osm_path, "--output-dir", workspace,
-        )
-    )  # fmt: skip
+    # L'instance est générée par la fonction que lance `mamut-tools generate single`, appelée ici
+    # directement : la ligne de commande ne propose pas l'option `only_intersections`. Comme elle,
+    # une instance de même nom mais de contenu différent reçoit un autre nom, donc une autre solution.
+    generated = generate_single_instance(
+        GenerationRequest(
+            city=INSTANCE["city"],
+            osm_path=osm_path,
+            method=INSTANCE["method"],
+            n_customers=INSTANCE["n"],
+            seed=INSTANCE["seed"],
+            avg_route_size=INSTANCE["avg_route_size"],
+            depot_mode=INSTANCE["depot_mode"],
+            only_intersections=INSTANCE["only_intersections"],
+        ),
+        instances_dir(resolve_workspace(workspace)),
+        on_existing="rename",
+    )
     folder = Path(generated["folder"])
     meta = json.loads((folder / generated["files"]["meta"]).read_text(encoding="utf-8"))
     metric = INSTANCE["metric"]
@@ -728,11 +752,16 @@ def main():
         stage_instance(mamut_root, args.out, args.resolve)
         return
 
-    # L'instance se calcule avec le Python de MAMUT-routing, qui a mamut-routing-tools et PyVRP.
+    # L'instance se calcule avec le Python de MAMUT-routing, qui a mamut-routing-tools et PyVRP. Il
+    # est dans .venv/bin sous Linux et macOS, dans .venv/Scripts sous Windows.
     instance_path = CACHE / "instance.json"
-    command = [mamut_root / ".venv" / "bin" / "python", __file__, "--mamut-root", mamut_root]
+    pythons = [mamut_root / ".venv" / "bin" / "python", mamut_root / ".venv" / "Scripts" / "python.exe"]
+    python = next((path for path in pythons if path.exists()), None)
+    if python is None:
+        sys.exit(f"Environnement introuvable dans {mamut_root} : y lancer `uv sync`.")
+    command = [python, __file__, "--mamut-root", mamut_root]
     command += ["--stage", "instance", "--out", instance_path, *(["--resolve"] if args.resolve else [])]
-    subprocess.run([str(part) for part in command], check=True)
+    subprocess.run([str(part) for part in command], check=True, env=UTF8)
     instance = json.loads(instance_path.read_text(encoding="utf-8"))
     if instance["straight_arcs"]:
         print(f"Attention : {instance['straight_arcs']} arcs tracés en ligne droite, faute de chemin.", file=sys.stderr)
