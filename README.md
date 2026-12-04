@@ -2,7 +2,7 @@
 
 Une page par langue (anglais à la racine, français dans `/fr/`) qui présente le parcours, les axes de recherche, les publications et les projets. Le site est entièrement statique et se construit avec Python seul, sans rien installer.
 
-L'habillage reprend celui du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/) (palette et police « Nocturne », couleurs de tournées). L'en-tête occupe tout l'écran : la présentation est posée sur une carte 3D de Lorient où se joue une solution de tournées, et s'efface quand la page défile pour laisser la carte au premier plan.
+La mise en page et la police viennent de l'habillage « Nocturne » du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/). La palette est propre à ce site : un fond crème ou bleu nuit, des accents rose, corail, bleu ciel et citron vert, et des boutons en dégradé. L'en-tête occupe tout l'écran : la présentation est posée sur une carte 3D de Lorient où se joue une solution de tournées, et s'efface quand la page défile pour laisser la carte au premier plan.
 
 ## Modifier le contenu
 
@@ -127,6 +127,6 @@ GitHub suspend les exécutions planifiées d'un dépôt resté 60 jours sans act
 - Données de la carte (`static/scene/`) : © les contributeurs d'[OpenStreetMap](https://www.openstreetmap.org/copyright), sous licence ODbL, et [BD TOPO®](https://geoservices.ign.fr/bdtopo) de l'IGN, sous Licence Ouverte 2.0. Les fichiers de `static/scene/` en sont dérivés et restent soumis à ces licences.
 - [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js) 5.24.0, licence BSD à trois clauses : `static/vendor/maplibre-gl/`, avec le texte de la licence. La version est celle du site MAMUT-routing ; la série 5 fournit le script classique dont `static/map.js` a besoin.
 - Police [Inter](https://rsms.me/inter/), licence SIL Open Font 1.1 : `static/fonts/`, avec le texte de la licence. Le fichier est un sous-ensemble (caractères latins, graisses 400 à 700) de la police variable.
-- Palette et habillage « Nocturne » : repris du site MAMUT-routing.
+- Habillage « Nocturne » (mise en page, police) : repris du site MAMUT-routing. La palette de couleurs, elle, est propre à ce site ; toutes ses couleurs sont définies en tête de `static/style.css`.
 
 Les bibliothèques et la police sont servies par le site lui-même : ouvrir une page ne déclenche aucune requête vers un tiers.
