@@ -8,7 +8,11 @@
    - marges, retraits et écarts : 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4 ou 6rem, c'est-à-dire des multiples
      de 4 px jusqu'à 16 px, puis de 8 px ; 0.125rem (2 px) ne sert qu'au retrait des petites étiquettes ;
    - interlignes : 1.1 pour le nom et les chiffres, 1.3 pour les titres et le texte de présentation,
-     1.5 pour le texte courant.
+     1.5 pour le texte courant ;
+   - tailles de texte, de 2 px en 2 px : 0.625rem (petits intitulés en capitales), 0.75rem (étiquettes,
+     légendes, boutons de la liste), 0.875rem (texte secondaire), 1rem (texte courant), 1.125rem
+     (chapeau, titres des publications), 1.25rem (titres) et 2rem (chiffres). Seul le nom a une taille
+     qui suit la largeur de l'écran.
    Ce qui va ensemble est rapproché (0.25 à 0.5rem) ; les groupes sont séparés (1 à 2rem). */
 
 @font-face {
@@ -134,7 +138,7 @@ a:hover { text-decoration-color: currentColor; }
 
 /* Petits intitulés en capitales : rubriques, encarts, catégories. */
 .kicker, .section > h2, .scene-kicker, .stats span, .chips-label, .period, .year {
-  font-size: 0.66rem;
+  font-size: 0.625rem;
   font-weight: 500;
   letter-spacing: 0.11em;
   text-transform: uppercase;
@@ -165,7 +169,6 @@ a:hover { text-decoration-color: currentColor; }
   gap: 0.75rem;
   margin-right: auto;
   color: var(--text);
-  font-size: 1.03rem;
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
@@ -194,7 +197,7 @@ a:hover { text-decoration-color: currentColor; }
   gap: 1rem;
 }
 .lang {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -206,7 +209,7 @@ a:hover { text-decoration-color: currentColor; }
   border: 1px solid var(--line);
   border-radius: 999px;
   background: none;
-  font: 0.72rem/1 var(--sans);
+  font: 0.75rem/1 var(--sans);
   cursor: pointer;
 }
 .theme-side { padding: 0.25rem 0.5rem; }
@@ -305,7 +308,7 @@ h1 {
 .where {
   margin-top: 0.25rem;
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 .where a { color: inherit; }
 
@@ -327,7 +330,7 @@ h1 {
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
-  font-size: 0.84rem;
+  font-size: 0.875rem;
   font-weight: 500;
   text-decoration: none;
 }
@@ -460,11 +463,11 @@ h1 {
   pointer-events: auto;
 }
 .scene-kicker { margin-bottom: 0.25rem; color: var(--accent); }
-.scene-title { font-size: 0.95rem; font-weight: 500; }
+.scene-title { font-weight: 500; }
 .scene-title span { color: var(--muted); font-weight: 400; }
-.scene-meta, .scene-caption, .scene-hint { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
+.scene-meta, .scene-caption, .scene-hint { color: var(--muted); font-size: 0.75rem; line-height: 1.5; }
 .scene-meta { font-variant-numeric: tabular-nums; }
-.scene-caption { margin-top: 0.5rem; font-size: 0.78rem; }
+.scene-caption { margin-top: 0.5rem; }
 .scene-caption a { color: inherit; }
 
 /* Commandes : le bouton de lecture, ajouté par map.js, et le rappel des gestes. */
@@ -526,7 +529,7 @@ h1 {
   background: var(--panel);
   box-shadow: 0 8px 24px var(--shadow);
   color: var(--text);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -561,7 +564,7 @@ h1 {
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.625rem;
   text-align: right;
 }
 
@@ -573,7 +576,7 @@ h1 {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   line-height: 1.5;
   pointer-events: none;
 }
@@ -605,17 +608,17 @@ h1 {
   align-self: start;
   padding-top: 0.25rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 
 .section-body { max-width: 50rem; }
 .section-body h3 {
-  font-size: 1.2rem;
+  font-size: 1.25rem;
   line-height: 1.3;
 }
 
-.section-intro { font-size: 1.06rem; }
-.section-note { color: var(--muted); font-size: 0.88rem; }
+.section-intro { font-size: 1.125rem; }
+.section-note { color: var(--muted); font-size: 0.875rem; }
 
 /* Étiquettes teintées. */
 .tag {
@@ -624,7 +627,7 @@ h1 {
   border-radius: 6px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
@@ -653,7 +656,7 @@ h1 {
   background: none;
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--muted);
-  font: 500 0.72rem/1.5 var(--sans);
+  font: 500 0.75rem/1.5 var(--sans);
   text-decoration: none;
   cursor: pointer;
 }
@@ -691,7 +694,7 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 .section-body .year {
   margin-top: 2rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -716,19 +719,19 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   align-items: center;
   gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 .pub h4 {
   margin-top: 0.5rem;
-  font-size: 1.06rem;
+  font-size: 1.125rem;
   line-height: 1.3;
 }
 .pub h4 a { color: var(--text); text-decoration: none; }
 .pub h4 a:hover { color: var(--accent); }
-.pub-authors { margin-top: 0.25rem; font-size: 0.93rem; }
+.pub-authors { margin-top: 0.25rem; font-size: 0.875rem; }
 .pub-authors strong { font-weight: 600; }
-.pub-venue, .pub-note { color: var(--muted); font-size: 0.9rem; }
+.pub-venue, .pub-note { color: var(--muted); font-size: 0.875rem; }
 .pub-note { font-style: italic; }
 
 .panel {
@@ -737,13 +740,13 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 .js .panel:not(.open) { display: none; }
 .panel pre {
   margin: 0;
   overflow-x: auto;
-  font: 0.76rem/1.5 var(--mono);
+  font: 0.75rem/1.5 var(--mono);
 }
 .panel .copy { margin-top: 0.75rem; }
 
@@ -763,8 +766,8 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.place { color: var(--muted); font-size: 0.92rem; }
-.timeline .place + p { margin-top: 0.5rem; font-size: 0.95rem; }
+.place { color: var(--muted); font-size: 0.875rem; }
+.timeline .place + p { margin-top: 0.5rem; }
 
 #contact .profile-links { margin-top: 1rem; }
 
@@ -775,7 +778,7 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   position: relative;
   padding-block: 1.5rem 3rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
 }
 .site-footer .wrap {
   display: flex;
@@ -819,7 +822,7 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
     overflow-x: auto;
     scrollbar-width: none;
   }
-  .bar nav a { font-size: 0.8rem; }
+  .bar nav a { font-size: 0.75rem; }
   .has-scene .hero-intro { padding-block: 1.5rem 6rem; }
   .has-scene .stats { display: none; }
   .profile-links { margin-top: 1.5rem; }
@@ -830,6 +833,7 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   .scene-kicker, .scene-caption { display: none; }
   .scene-controls { margin-top: 0.5rem; padding-top: 0.5rem; }
   .scroll-cue, .scene-data { grid-column: 1; }
+  .scroll-cue { font-size: 0.625rem; } /* le libellé français tient ainsi sur un écran de 360 px */
   .scene-data { justify-self: center; text-align: center; }
   .poster-routes path { stroke-width: 3.2; }
   .poster-customers circle { r: 4.6px; stroke-width: 1.2; }
