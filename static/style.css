@@ -17,11 +17,11 @@
    Ce qui va ensemble est rapproché (0.25 à 0.5rem) ; les groupes sont séparés (1 à 2rem). */
 
 @font-face {
-  font-family: "Inter";
+  font-family: "Urbanist";
   font-style: normal;
   font-weight: 400 700;
   font-display: swap;
-  src: url("fonts/inter-latin.woff2") format("woff2");
+  src: url("fonts/urbanist-latin.woff2") format("woff2");
 }
 
 :root {
@@ -90,7 +90,7 @@
   --map-tree-light: light-dark(#a6ceb1, #548568);
   --map-trunk: light-dark(#8f7a5c, #4d4031);
 
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --sans: "Urbanist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   --header-height: 3.5rem;
 }
