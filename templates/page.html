@@ -49,14 +49,18 @@ $alternates
 </header>
 
 <main id="main">
-  <section class="hero wrap">
-    <div class="hero-text">
-      <p class="kicker">$role</p>
-      <h1>$name_html</h1>
-      <p class="where">$where</p>
-      <p class="lead">$lead</p>
-      <ul class="profile-links">$profile_links</ul>
-      <ul class="stats">$stats</ul>
+  <section class="hero$hero_class">
+    <div class="hero-intro">
+      <div class="wrap">
+        <div class="hero-text">
+          <p class="kicker">$role</p>
+          <h1>$name_html</h1>
+          <p class="where">$where</p>
+          <p class="lead">$lead</p>
+          <ul class="profile-links">$profile_links</ul>
+          <ul class="stats">$stats</ul>
+        </div>
+      </div>
     </div>
     $scene
   </section>
@@ -109,6 +113,7 @@ $alternates
   <div class="wrap">
     <p>© $name</p>
     <p>$updated</p>
+    <p>$map_data</p>
     <p class="footer-right">$credits</p>
   </div>
 </footer>

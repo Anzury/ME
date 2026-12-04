@@ -65,12 +65,15 @@ UI = {
         "stat_publications": "Publications",
         "stat_projects": "Projects",
         "scene_kicker": "A routing problem, in Lorient",
-        "scene_alt": "Map of Lorient seen from above: {k} vehicle routes leave a central depot and serve {n} customers along the streets.",
+        "scene_alt": "Map of Lorient and its surroundings seen from above: {k} vehicle routes leave a central depot and serve {n} customers along the streets.",
         "scene_caption": "{n} customers served by {k} vehicles from one depot, the star. The instance was generated from OpenStreetMap and solved with {tools}. Each needle is as tall as the customer's demand.",
         "scene_meta": "CVRP · travel-time metric · n = {n} · {k} routes · {km} km · {time} of driving",
         "scene_data": "Map data: © OpenStreetMap contributors, IGN BD TOPO®.",
         "scene_map": "3D map of Lorient with the vehicle routes. Drag to rotate, right-drag or use the arrow keys to move.",
         "scene_hint": "Drag to rotate · Right-drag to move · Ctrl + scroll to zoom",
+        "scene_hint_touch": "Pinch to zoom · Two fingers to rotate and tilt",
+        "cue_explore": "Scroll to explore the map",
+        "cue_next": "Next: {section}",
         "scene_play": "Play the animation",
         "scene_pause": "Pause the animation",
         "scene_depot": "Depot",
@@ -126,12 +129,15 @@ UI = {
         "stat_publications": "Publications",
         "stat_projects": "Projets",
         "scene_kicker": "Un problème de tournées, à Lorient",
-        "scene_alt": "Plan de Lorient vu de dessus : {k} tournées de véhicules partent d'un dépôt central et desservent {n} clients en suivant les rues.",
+        "scene_alt": "Plan de Lorient et de ses environs vu de dessus : {k} tournées de véhicules partent d'un dépôt central et desservent {n} clients en suivant les rues.",
         "scene_caption": "{n} clients desservis par {k} véhicules depuis un dépôt, l'étoile. L'instance a été générée à partir d'OpenStreetMap et résolue avec {tools}. Chaque aiguille est aussi haute que la demande du client.",
         "scene_meta": "CVRP · métrique de temps de trajet · n = {n} · {k} tournées · {km} km · {time} de conduite",
         "scene_data": "Données cartographiques : © les contributeurs d'OpenStreetMap, IGN BD TOPO®.",
         "scene_map": "Carte 3D de Lorient avec les tournées de véhicules. Glisser pour faire tourner, clic droit ou flèches du clavier pour se déplacer.",
         "scene_hint": "Glisser pour tourner · Clic droit pour déplacer · Ctrl + molette pour zoomer",
+        "scene_hint_touch": "Pincer pour zoomer · Deux doigts pour tourner et incliner",
+        "cue_explore": "Faites défiler pour explorer la carte",
+        "cue_next": "Suite : {section}",
         "scene_play": "Lancer l'animation",
         "scene_pause": "Mettre l'animation en pause",
         "scene_depot": "Dépôt",
@@ -416,10 +422,12 @@ def star(cx, cy, outer, inner):
 
 
 def render_scene(lang, root):
-    """L'encart de l'en-tête : une solution de tournées à Lorient.
+    """Le fond de l'en-tête : une solution de tournées à Lorient, sur toute la largeur de la page.
 
     Le dessin SVG produit ici est la version de repli, vue de dessus. static/map.js le remplace par
-    la carte 3D quand le navigateur le permet. Sans le fichier de la scène, l'encart est omis.
+    la carte 3D quand le navigateur le permet. L'encart qui décrit l'instance et l'invitation à faire
+    défiler la page sont posés par-dessus ; static/site.js les fait apparaître quand la présentation
+    s'efface. Sans le fichier de la scène, l'en-tête est construit sans carte.
     """
     if not SCENE.exists():
         print("static/scene/lorient.json est absent : l'en-tête est construit sans la carte.", file=sys.stderr)
@@ -427,13 +435,13 @@ def render_scene(lang, root):
     t = UI[lang]
     scene = json.loads(SCENE.read_text(encoding="utf-8"))
     poster = scene["poster"]
-    size, half = poster["size"], poster["size"] / 2
+    size = poster["size"]
     routes = "".join(
         f'<path class="r{index % ROUTE_COLORS}" style="--i:{index}" pathLength="1" d="{d}"/>'
         for index, d in enumerate(poster["routes"])
     )
     customers = "".join(
-        f'<circle class="r{route % ROUTE_COLORS}" cx="{x:g}" cy="{y:g}" r="5.5"/>' for x, y, route in poster["customers"]
+        f'<circle class="r{route % ROUTE_COLORS}" cx="{x:g}" cy="{y:g}" r="2.6"/>' for x, y, route in poster["customers"]
     )
     numbers = {
         "n": scene["customers"],
@@ -460,28 +468,39 @@ def render_scene(lang, root):
     }
     labels_json = json.dumps(labels, ensure_ascii=False).replace("</", "<\\/")
     tools = f'<a href="{TOOLS_URL}">MAMUT-routing-tools</a>'
+    chevrons = '<svg class="cue-arrow" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m3 3.5 5 4.5 5-4.5M3 8.5l5 4.5 5-4.5"/></svg>'
     return f"""
-    <figure class="scene" data-scene>
-      <p class="scene-kicker">{esc(t["scene_kicker"])}</p>
+    <div class="hero-stage scene" data-scene>
       <div class="scene-frame">
-        <svg class="scene-poster" viewBox="0 0 {size} {size}" role="img" aria-label="{esc(t["scene_alt"].format(**numbers))}">
-          <circle class="poster-land" cx="{half:g}" cy="{half:g}" r="{poster["radius"]:g}"/>
+        <svg class="scene-poster" viewBox="0 0 {size} {size}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="{esc(t["scene_alt"].format(**numbers))}">
+          <rect class="poster-land" width="{size}" height="{size}"/>
           <path class="poster-water" fill-rule="evenodd" d="{poster["water"]}"/>
-          <circle class="poster-edge" cx="{half:g}" cy="{half:g}" r="{poster["radius"]:g}"/>
           <g class="poster-routes">{routes}</g>
           <g class="poster-customers">{customers}</g>
-          <path class="poster-depot" d="{star(*poster["depot"], 26, 11)}"/>
+          <path class="poster-depot" d="{star(*poster["depot"], 11, 4.6)}"/>
         </svg>
-        <p class="scene-hint" aria-hidden="true">{esc(t["scene_hint"])}</p>
         <script class="scene-labels" type="application/json">{labels_json}</script>
       </div>
-      <figcaption>
-        <p class="scene-title">{esc(scene["name"])} <span>· {esc(scene["city"])}</span></p>
-        <p class="scene-meta">{esc(t["scene_meta"].format(**numbers))} <span class="tag tag-accent">{esc(scene["solver"])}</span></p>
-        <p class="scene-caption">{t["scene_caption"].format(tools=tools, **numbers)}</p>
+      <div class="hero-veil"></div>
+      <div class="scene-foot">
+        <div class="scene-panel">
+          <p class="scene-kicker">{esc(t["scene_kicker"])}</p>
+          <p class="scene-title">{esc(scene["name"])} <span>· {esc(scene["city"])}</span></p>
+          <p class="scene-meta">{esc(t["scene_meta"].format(**numbers))} <span class="tag tag-accent">{esc(scene["solver"])}</span></p>
+          <p class="scene-caption">{t["scene_caption"].format(tools=tools, **numbers)}</p>
+          <div class="scene-controls">
+            <p class="scene-hint hint-mouse">{esc(t["scene_hint"])}</p>
+            <p class="scene-hint hint-touch">{esc(t["scene_hint_touch"])}</p>
+          </div>
+        </div>
+        <a class="scroll-cue" href="#research">
+          <span class="cue-label cue-explore">{esc(t["cue_explore"])}</span>
+          <span class="cue-label cue-next">{esc(t["cue_next"].format(section=t["research"]))}</span>
+          {chevrons}
+        </a>
         <p class="scene-data">{esc(t["scene_data"])}</p>
-      </figcaption>
-    </figure>"""
+      </div>
+    </div>"""
 
 
 def render_stats(lang, content, pubs):
@@ -531,6 +550,7 @@ def render_page(lang, content, pubs, template):
     first, _, last = site["name"].rpartition(" ")
     email = site.get("email")
     profile_links = render_profile_links(site, lang, root)
+    scene = render_scene(lang, root)
     values = {f"t_{key}": esc(value) for key, value in t.items() if isinstance(value, str)}
     values |= {
         "lang": lang,
@@ -553,7 +573,8 @@ def render_page(lang, content, pubs, template):
         "lead": intro["lead"],
         "profile_links": profile_links,
         "stats": render_stats(lang, content, pubs),
-        "scene": render_scene(lang, root),
+        "scene": scene,
+        "hero_class": " has-scene" if scene else "",
         "research_intro": loc(content["research_intro"], lang),
         "research": render_research(content.get("research", []), lang, pubs, extras),
         "pubs_intro": t["pubs_intro"].format(hal=esc(hal_profile(site))),
@@ -563,6 +584,8 @@ def render_page(lang, content, pubs, template):
         "contact_text": intro["contact"],
         "contact_email": f'<p><a href="mailto:{esc(email)}">{esc(email)}</a></p>' if email else "",
         "updated": esc(t["updated"].format(date=date.today().isoformat())),
+        # La source des données de la carte est répétée en pied de page, toujours visible.
+        "map_data": esc(t["scene_data"]) if scene else "",
         "credits": t["credits"].format(mamut='<a href="https://mamut-routing.univ-ubs.fr/">MAMUT-routing</a>'),
     }
     return template.substitute(values)

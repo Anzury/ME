@@ -2,7 +2,7 @@
 
 Une page par langue (anglais à la racine, français dans `/fr/`) qui présente le parcours, les axes de recherche, les publications et les projets. Le site est entièrement statique et se construit avec Python seul, sans rien installer.
 
-L'habillage reprend celui du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/) (palette et police « Nocturne », couleurs de tournées). L'en-tête montre une instance CVRP de Lorient et sa solution sur une maquette 3D de la ville.
+L'habillage reprend celui du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/) (palette et police « Nocturne », couleurs de tournées). L'en-tête occupe tout l'écran : la présentation est posée sur une carte 3D de Lorient où se joue une solution de tournées, et s'efface quand la page défile pour laisser la carte au premier plan.
 
 ## Modifier le contenu
 
@@ -13,7 +13,8 @@ L'habillage reprend celui du site [MAMUT-routing](https://mamut-routing.univ-ubs
 | les libellés de l'interface (« Abstract », noms des rubriques…) | le dictionnaire `UI` en tête de `build.py` |
 | la structure de la page | `templates/page.html` |
 | l'apparence, y compris les couleurs de la carte | `static/style.css` |
-| le comportement de la carte 3D (caméra, animation) | `static/map.js` |
+| le comportement de la carte 3D (caméra, animation, limites de la vue) | `static/map.js` |
+| l'effacement de la présentation au défilement | `static/site.js` (et `.hero` dans `static/style.css`) |
 | l'instance affichée dans l'en-tête | `tools/build_scene.py` (voir plus bas) |
 
 Chaque texte de `content.toml` existe en deux versions, `en` et `fr`. Les champs facultatifs de `[site]` (courriel, Google Scholar, LinkedIn, CV) n'apparaissent sur le site que s'ils sont remplis. Pour proposer un CV, déposer le PDF dans `static/` et indiquer son chemin dans `cv`.
@@ -41,7 +42,11 @@ Ce que HAL ne sait pas se déclare dans la section `[pubs]` de `content.toml` : 
 
 ## La scène de l'en-tête
 
-L'encart de l'en-tête affiche une instance CVRP de 100 clients à Lorient, générée et résolue avec [MAMUT-routing-tools](https://github.com/ANR-MAMUT/MAMUT-routing-tools), sur une maquette de la ville rendue avec MapLibre GL JS. La page montre d'abord un dessin SVG de la solution ; la carte 3D le remplace quand le navigateur le permet, et le dessin reste en place sans JavaScript, sans WebGL ou en mode économie de données.
+Le fond de l'en-tête affiche une instance CVRP de 100 clients à Lorient, générée et résolue avec [MAMUT-routing-tools](https://github.com/ANR-MAMUT/MAMUT-routing-tools), dans la ville en relief rendue avec MapLibre GL JS. La page montre d'abord un dessin SVG de la solution ; la carte 3D le remplace quand le navigateur le permet, et le dessin reste en place sans JavaScript, sans WebGL ou en mode économie de données.
+
+La carte reste à l'écran pendant que la page défile : la présentation monte et s'efface, puis l'encart de l'instance et les commandes de la carte apparaissent, et la carte devient manipulable (glisser pour tourner, clic droit pour déplacer, Ctrl + molette pour zoomer). Une invitation en bas de l'écran indique d'abord de faire défiler vers la carte, puis vers la rubrique suivante.
+
+La ville n'est reprise que sur un disque de 7,5 km de rayon autour de la solution (`DATA_RADIUS` dans le script, détaillée jusqu'à `DETAIL_RADIUS` et simplifiée au-delà). `static/map.js` empêche la caméra d'en montrer le bord : le zoom arrière s'arrête à la vue d'ensemble, et la vue se resserre d'elle-même quand on l'incline. Sur un écran étroit, la vue d'ensemble ne montre donc qu'une partie de la solution.
 
 La scène tient en deux fichiers versionnés, que la construction du site se contente de lire :
 
@@ -54,7 +59,7 @@ Pour les régénérer, par exemple avec une autre instance, il faut [uv](https:/
 uv run tools/build_scene.py --mamut-root ~/chemin/vers/MAMUT-routing
 ```
 
-Le script appelle `mamut-tools generate single` puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
+Le script appelle `mamut-tools generate single` puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, changer l'emprise `SCENE` déclenche un nouveau téléchargement, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
 
 ## Mise en ligne
 

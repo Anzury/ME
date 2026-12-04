@@ -12,13 +12,17 @@ L'instance est générée et résolue avec MAMUT-routing-tools (`mamut-tools gen
 vient de deux sources ouvertes : les bâtiments et leurs hauteurs de la BD TOPO de l'IGN, le trait de
 côte, l'eau, les espaces verts, les rues et les voies ferrées d'OpenStreetMap.
 
+La carte occupe toute la largeur de la page : la ville est donc reprise bien au-delà de la solution,
+sur un disque assez grand pour que la vue d'ensemble n'en montre jamais le bord (voir DATA_RADIUS).
+
 Le résultat tient en deux fichiers, à committer :
 
     static/scene/lorient.json   l'instance, les clients, les tournées et le dessin de repli
     static/scene/lorient.bin    la géométrie (bâtiments, eau, rues, tracé des tournées), compressée
 
 Ce script ne sert qu'à régénérer la scène : le site lui-même se construit sans lui (voir build.py).
-Les téléchargements sont gardés dans .cache/scene/ ; supprimer ce dossier force à tout reprendre.
+Les téléchargements sont gardés dans .cache/scene/, un fichier par emprise ; supprimer ce dossier
+force à tout reprendre.
 """
 
 import argparse
@@ -51,9 +55,17 @@ INSTANCE = {
     "time_limit_s": 30,
 }
 
-# L'emprise des données téléchargées : la commune de Lorient et un peu plus d'un kilomètre autour.
-# La scène elle-même est un disque découpé dans cette emprise, autour de la solution (voir scene_disc).
-SCENE = {"south": 47.712, "west": -3.428, "north": 47.787, "east": -3.330}
+# L'emprise des données téléchargées : Lorient et les communes voisines, un peu plus de sept
+# kilomètres autour de la solution. La scène elle-même est un disque découpé dans cette emprise
+# (voir scene_disc).
+SCENE = {"south": 47.686, "west": -3.481, "north": 47.825, "east": -3.276}
+# Rayon du disque de ville, en mètres, autour du centre de la solution. static/map.js empêche la
+# caméra de voir au-delà : ce rayon fixe donc aussi jusqu'où la vue peut reculer. À 7,5 km, un écran
+# large voit la solution entière en vue d'ensemble.
+DATA_RADIUS = 7500
+# Au-delà de ce rayon, la ville ne se voit le plus souvent que de loin : ses bâtiments sont simplifiés
+# et placés sur une grille d'un mètre, les plus petits et les dessertes sont omis.
+DETAIL_RADIUS = 3300
 UNIT = 0.5  # pas de la grille sur laquelle les coordonnées sont arrondies, en mètres
 EARTH_RADIUS = 6371008.8
 LON0 = (SCENE["west"] + SCENE["east"]) / 2
@@ -211,10 +223,13 @@ def stage_instance(mamut_root, out_path, resolve):
 
 
 def cached(name, fetch):
-    """Renvoie le JSON du fichier de cache `name`, après l'avoir téléchargé s'il manque."""
-    path = CACHE / name
+    """Renvoie le JSON du fichier de cache `name`, après l'avoir téléchargé s'il manque.
+
+    Le nom du fichier porte l'emprise : changer SCENE déclenche un nouveau téléchargement.
+    """
+    path = CACHE / f"{name}@{BBOX}.json"
     if not path.exists():
-        print(f"Téléchargement de {name}…", file=sys.stderr)
+        print(f"Téléchargement de {path.name}…", file=sys.stderr)
         path.write_text(json.dumps(fetch()), encoding="utf-8")
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -351,21 +366,21 @@ def sea(coastlines, frame):
     ]
 
 
-def grid(points):
-    """Arrondit des points sur la grille et retire les doublons consécutifs."""
+def grid(points, step=1):
+    """Arrondit des points sur la grille (un pas sur `step`) et retire les doublons consécutifs."""
     out = []
     for x, y in points:
-        point = (round(x / UNIT), round(y / UNIT))
+        point = (round(x / UNIT / step) * step, round(y / UNIT / step) * step)
         if not out or out[-1] != point:
             out.append(point)
     return out
 
 
-def ring_parts(polygon):
+def ring_parts(polygon, step=1):
     """Les anneaux d'un polygone (contour puis trous) sur la grille, sans leur point de fermeture."""
     parts = []
     for ring in (polygon.exterior, *polygon.interiors):
-        points = grid(ring.coords)
+        points = grid(ring.coords, step)
         if len(points) > 1 and points[0] == points[-1]:
             points.pop()
         if len(points) >= 3:
@@ -375,11 +390,11 @@ def ring_parts(polygon):
     return parts
 
 
-def polygon_layer(polygons, tolerance, min_area, attr=0):
+def polygon_layer(polygons, tolerance, min_area, attr=0, step=1):
     features = []
     for polygon in polygons:
         for simple in polygons_of(polygon.simplify(tolerance)):
-            if simple.area >= min_area and (parts := ring_parts(simple)):
+            if simple.area >= min_area and (parts := ring_parts(simple, step)):
                 features.append((attr, parts))
     return features
 
@@ -435,8 +450,8 @@ def pack(layers):
     return bytes(out)
 
 
-def scene_disc(instance, margin=300):
-    """Le socle de la maquette : le plus petit disque qui contient toute la solution, plus une marge en mètres."""
+def scene_disc(instance):
+    """Le disque de ville, son centre, et le rayon du plus petit cercle qui contient toute la solution."""
     from shapely.geometry import Point
 
     points = [xy(lon, lat) for route in instance["routes"] for arc in route["arcs"] for lon, lat in arc]
@@ -446,26 +461,27 @@ def scene_disc(instance, margin=300):
     for step in range(1, 2000):
         fx, fy = max(points, key=lambda point: math.hypot(point[0] - cx, point[1] - cy))
         cx, cy = cx + (fx - cx) / (step + 1), cy + (fy - cy) / (step + 1)
-    radius = max(math.hypot(x - cx, y - cy) for x, y in points) + margin
+    reach = max(math.hypot(x - cx, y - cy) for x, y in points)
     (west, south), (east, north) = xy(SCENE["west"], SCENE["south"]), xy(SCENE["east"], SCENE["north"])
-    if min(cx - west, east - cx, cy - south, north - cy) < radius:
+    if min(cx - west, east - cx, cy - south, north - cy) < DATA_RADIUS:
         sys.exit("Le disque de la scène déborde de l'emprise téléchargée : agrandir SCENE.")
-    return Point(cx, cy).buffer(radius, quad_segs=48), (cx, cy), radius
+    return Point(cx, cy).buffer(DATA_RADIUS, quad_segs=48), (cx, cy), reach
 
 
-def build_city(disc):
+def build_city(disc, centre):
     """Lit les données ouvertes et renvoie les couches de la ville, plus l'eau pour le dessin de repli."""
-    from shapely.geometry import LineString, Polygon, box
+    from shapely.geometry import LineString, Point, Polygon, box
     from shapely.ops import linemerge, unary_union
     from shapely.prepared import prep
 
-    base = cached("osm-base.json", lambda: fetch_overpass(QUERY_BASE))["elements"]
-    roads = cached("osm-roads.json", lambda: fetch_overpass(QUERY_ROADS))["elements"]
-    buildings = cached("bdtopo-batiment.json", fetch_bdtopo)["features"]
+    base = cached("osm-base", lambda: fetch_overpass(QUERY_BASE))["elements"]
+    roads = cached("osm-roads", lambda: fetch_overpass(QUERY_ROADS))["elements"]
+    buildings = cached("bdtopo-batiment", fetch_bdtopo)["features"]
 
     (west, south), (east, north) = xy(SCENE["west"], SCENE["south"]), xy(SCENE["east"], SCENE["north"])
-    frame = box(west, south, east, north)  # la mer se calcule sur toute l'emprise, puis tout est découpé au disque
-    inside = prep(disc)
+    frame = box(west, south, east, north)  # la mer se calcule sur toute l'emprise
+    core = Point(centre).buffer(DETAIL_RADIUS, quad_segs=48)  # la partie de la ville vue de près
+    inside, near = prep(disc), prep(core)
 
     water, green, pier_areas, pier_lines, rails, coast = [], [], [], [], [], []
     for element in base:
@@ -485,7 +501,9 @@ def build_city(disc):
             wet = tags.get("natural") == "water" or "waterway" in tags or tags.get("landuse") == "basin"
             (water if wet else green).append(polygon)
 
-    water = unary_union([*sea(coast, frame), *water]).intersection(disc)
+    # L'eau est gardée sur toute l'emprise : au-delà du disque, le fond de la carte reste ainsi de la
+    # bonne couleur. Le reste est découpé au disque.
+    water = unary_union([*sea(coast, frame), *water]).intersection(frame)
     green = unary_union(green).intersection(disc).difference(water)
     pier_areas = unary_union(pier_areas).intersection(disc)
 
@@ -497,8 +515,9 @@ def build_city(disc):
         by_class[ROAD_CLASSES[tags["highway"]]].append(LineString(points))
     road_features = []
     for road_class, lines in by_class.items():
-        merged = lines_of(linemerge(lines).intersection(disc))
-        road_features += line_layer(merged, 1.0, road_class)
+        # Les dessertes ne sont gardées que dans la partie vue de près.
+        merged = lines_of(linemerge(lines).intersection(core if road_class == 2 else disc))
+        road_features += line_layer(merged, 1.0 if road_class == 2 else 1.5, road_class)
 
     building_features = []
     for feature in buildings:
@@ -514,11 +533,12 @@ def build_city(disc):
                 polygon = polygon.buffer(0)
             if polygon.is_empty or not inside.contains(polygon.centroid):
                 continue
-            building_features += polygon_layer([polygon], 0.4, 12, attr)
+            # Tolérance de simplification en mètres, surface minimale en m², pas de grille.
+            detail = (0.5, 12, 1) if near.contains(polygon.centroid) else (1.5, 40, round(1 / UNIT))
+            building_features += polygon_layer([polygon], *detail[:2], attr, detail[2])
     building_features.sort(key=morton)
 
     layers = [
-        polygon_layer([disc], 0, 0),
         polygon_layer(polygons_of(water), 1.5, 150),
         polygon_layer(polygons_of(green), 2.5, 500),
         polygon_layer(polygons_of(pier_areas), 0.5, 30),
@@ -549,14 +569,15 @@ def build_routes(instance):
     return features, lengths
 
 
-def build_poster(instance, water, centre, radius, size=1000, margin=20):
-    """Le dessin de repli : la maquette vue de dessus, en coordonnées d'un SVG carré de côté `size`.
+def build_poster(instance, water, centre, half=DATA_RADIUS, size=1000):
+    """Le dessin de repli : la ville vue de dessus, le nord en haut, dans un SVG carré de côté `size`.
 
-    Il s'affiche tant que la carte 3D n'est pas chargée, et la remplace sans JavaScript ou sans WebGL.
+    Il couvre le carré qui entoure le disque de ville. Il s'affiche tant que la carte 3D n'est pas
+    chargée, et la remplace sans JavaScript ou sans WebGL.
     """
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, box
 
-    (cx, cy), scale = centre, (size / 2 - margin) / radius
+    (cx, cy), scale = centre, size / (2 * half)
 
     def to_svg(x, y):
         return (round(size / 2 + (x - cx) * scale, 1), round(size / 2 - (y - cy) * scale, 1))
@@ -564,20 +585,19 @@ def build_poster(instance, water, centre, radius, size=1000, margin=20):
     def path(points, close=False):
         return "M" + "L".join(f"{x:g} {y:g}" for x, y in (to_svg(x, y) for x, y in points)) + ("Z" if close else "")
 
-    tolerance = 1.2 / scale  # un peu plus d'une unité du dessin
     nodes = [xy(node["lon"], node["lat"]) for node in instance["nodes"]]
     route_of = {stop: index for index, route in enumerate(instance["routes"]) for stop in route["stops"]}
+    square = box(cx - half, cy - half, cx + half, cy + half)
     return {
         "size": size,
-        "radius": round(radius * scale, 1),
         "water": "".join(
             path(list(ring.coords)[:-1], close=True)
-            for polygon in polygons_of(water.simplify(tolerance))
-            if polygon.area * scale * scale > 12
+            for polygon in polygons_of(water.intersection(square).simplify(1.4 / scale))
+            if polygon.area * scale * scale > 6
             for ring in (polygon.exterior, *polygon.interiors)
         ),
         "routes": [
-            path(LineString([xy(lon, lat) for arc in route["arcs"] for lon, lat in arc]).simplify(tolerance).coords)
+            path(LineString([xy(lon, lat) for arc in route["arcs"] for lon, lat in arc]).simplify(0.5 / scale).coords)
             for route in instance["routes"]
         ],
         "customers": [[*to_svg(*nodes[index]), route_of[index]] for index in range(1, len(nodes))],
@@ -615,8 +635,8 @@ def main():
     if instance["straight_arcs"]:
         print(f"Attention : {instance['straight_arcs']} arcs tracés en ligne droite, faute de chemin.", file=sys.stderr)
 
-    disc, centre, radius = scene_disc(instance)
-    layers, water = build_city(disc)
+    disc, centre, reach = scene_disc(instance)
+    layers, water = build_city(disc, centre)
     route_features, lengths = build_routes(instance)
     packed = pack([*layers, route_features])
     deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
@@ -640,8 +660,9 @@ def main():
         "unit": UNIT,  # pas de la grille, en mètres
         "scale": [KX / UNIT, KY / UNIT],  # pas de grille par degré de longitude et de latitude
         "centre": [round(value, 6) for value in lonlat(*centre)],
-        "radius": round(radius),  # rayon du socle, en mètres
-        "layers": ["land", "water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "routes"],
+        "radius": DATA_RADIUS,  # rayon du disque de ville, en mètres : la caméra ne voit pas au-delà
+        "reach": round(reach),  # rayon du plus petit cercle qui contient la solution, en mètres
+        "layers": ["water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "routes"],
         "depot": [round(nodes[0]["lon"], 6), round(nodes[0]["lat"], 6)],
         "nodes": [
             [round(node["lon"], 6), round(node["lat"], 6), node["demand"], route_of[index], node["category"], node["name"]]
@@ -652,14 +673,20 @@ def main():
             {"stops": len(route["stops"]), "load": route["load"], "length": round(length)}
             for route, length in zip(instance["routes"], lengths)
         ],
-        "poster": build_poster(instance, water, centre, radius),
+        "poster": build_poster(instance, water, centre),
     }
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "lorient.bin").write_bytes(compressed)
     (OUT / "lorient.json").write_text(
         json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
     )
-    counts = ", ".join(f"{name} {len(features)}" for name, features in zip(scene["layers"], [*layers, route_features]))
+    def weight(features):
+        return len(zlib.compress(pack([features]), 9)) / 1024
+
+    counts = ", ".join(
+        f"{name} {len(features)} ({weight(features):.0f} Ko)"
+        for name, features in zip(scene["layers"], [*layers, route_features])
+    )
     print(f"{scene['name']} : {scene['customers']} clients, {len(scene['routes'])} tournées, coût {scene['cost']:g}.")
     print(f"Couches : {counts}.")
     print(f"static/scene/lorient.bin : {len(compressed) / 1024:.0f} Ko ({len(packed) / 1024:.0f} Ko décompressé).")

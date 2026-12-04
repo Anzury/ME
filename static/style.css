@@ -45,8 +45,7 @@
   --route-10: light-dark(#94940d, #e8e055);
   --route-11: light-dark(#d64f4f, #ff8f8f);
 
-  /* Couleurs de la maquette de Lorient, lues aussi par static/map.js. */
-  --map-frame: light-dark(#efede6, #0c0e1f);
+  /* Couleurs de la carte de Lorient, lues aussi par static/map.js. */
   --map-land: light-dark(#f9f8f3, #171a38);
   --map-water: light-dark(#c9dcec, #0b1330);
   --map-green: light-dark(#d5e7d3, #153236);
@@ -56,7 +55,6 @@
   --map-building-high: light-dark(#cbc4f4, #8379ea);
   --map-depot: var(--coral);
   --map-vehicle: #ffffff;
-  --map-edge: var(--edge);
 
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -211,13 +209,70 @@ html:not(.js) .theme-toggle { display: none; }
 
 /* ── Présentation ────────────────────────────────────────────────────────── */
 
+/* La présentation est posée sur la carte, qui occupe toute la largeur de la page. Quand la page
+   défile, la carte reste en place, la présentation monte et s'efface, puis les commandes de la carte
+   apparaissent (classe .is-focus, posée par site.js). La rubrique suivante n'arrive qu'ensuite. */
 .hero {
+  --stage: calc(100vh - var(--header-height));
+  --stage: calc(100svh - var(--header-height)); /* hauteur de la carte : l'écran sous l'en-tête */
+  --fade: 0; /* 0 : présentation affichée, 1 : effacée devant la carte (réglé par site.js) */
+  position: relative;
+}
+.hero-intro { padding-block: clamp(2.5rem, 6vw, 4rem) clamp(2.5rem, 5vw, 3.5rem); }
+.hero-text { max-width: 36rem; }
+
+.has-scene {
   display: grid;
-  /* L'encart prend la place que le texte ne réclame pas, comme sur la page d'accueil de MAMUT-routing. */
-  grid-template-columns: minmax(0, 1fr) clamp(25rem, 50%, 41rem);
-  align-items: start;
-  gap: clamp(2rem, 4.5vw, 3.75rem);
-  padding-block: clamp(2.5rem, 6vw, 4rem) clamp(2.5rem, 5vw, 3.5rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+.has-scene .hero-intro {
+  grid-area: 1 / 1;
+  z-index: 1;
+  display: grid;
+  align-items: center;
+  min-height: var(--stage);
+  padding-block: 2.5rem 6.5rem; /* en bas, la place de l'invitation à faire défiler */
+  pointer-events: none; /* seul le texte retient la souris : autour, elle atteint la carte */
+}
+.has-scene .hero-intro > .wrap { width: 100%; }
+.has-scene .hero-text {
+  opacity: calc(1 - var(--fade));
+  pointer-events: auto;
+}
+.is-focus .hero-text { pointer-events: none; }
+
+.hero-stage {
+  grid-area: 1 / 1;
+  z-index: 0;
+  position: relative;
+  min-height: var(--stage);
+  overflow: hidden;
+}
+/* Avec JavaScript, la carte reste à l'écran pendant que la présentation défile, puis un moment
+   encore : la seconde rangée de la grille est cette durée, en hauteur de défilement. */
+.js .has-scene { grid-template-rows: auto calc(var(--stage) * 0.8); }
+.js .hero-stage {
+  grid-row: 1 / 3;
+  position: sticky;
+  top: var(--header-height);
+  align-self: start;
+  height: var(--stage);
+}
+
+/* Voile entre la carte et le texte, pour que celui-ci reste lisible ; il s'efface avec lui. */
+.hero-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  opacity: calc(1 - var(--fade));
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--bg) 96%, transparent),
+    color-mix(in srgb, var(--bg) 90%, transparent) 32%,
+    color-mix(in srgb, var(--bg) 52%, transparent) 54%,
+    transparent 76%
+  );
 }
 
 .kicker {
@@ -226,7 +281,7 @@ html:not(.js) .theme-toggle { display: none; }
 }
 
 h1 {
-  font-size: clamp(2.5rem, 5.6vw, 3.6rem);
+  font-size: clamp(2.5rem, 5.6vw, 3.9rem);
   line-height: 1.06;
   letter-spacing: -0.02em;
 }
@@ -305,46 +360,28 @@ h1 {
 .stats a:hover span { color: var(--text); }
 
 
-/* ── Encart de l'en-tête : la maquette de Lorient ────────────────────────── */
-
-.scene {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: 0 14px 38px var(--shadow);
-}
-.scene-kicker { color: var(--accent); }
+/* ── La carte de l'en-tête : Lorient et une solution de tournées ─────────── */
 
 .scene-frame {
-  position: relative;
-  aspect-ratio: 4 / 3;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--map-frame);
+  position: absolute;
+  inset: 0;
+  background: var(--map-land);
 }
 
-/* Dessin de repli : la solution à plat, inclinée comme le sera la carte 3D qui la remplace. */
+/* Dessin de repli : la ville et la solution vues de dessus. Il couvre le cadre quelle que soit sa forme. */
 .scene-poster {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  overflow: visible;
-  transform: perspective(60rem) rotateX(52deg) rotateZ(24deg) scale(1.2);
-  transition: opacity 0.7s ease;
+  transition: opacity 0.7s ease, visibility 0s 0.7s;
 }
 .poster-land { fill: var(--map-land); }
 .poster-water { fill: var(--map-water); }
-.poster-edge { fill: none; stroke: var(--map-edge); stroke-width: 3; }
 .poster-routes path {
   fill: none;
   stroke: var(--c);
-  stroke-width: 4.5;
+  stroke-width: 1.7;
   stroke-linejoin: round;
   stroke-linecap: round;
   /* Chaque tournée se trace à l'ouverture de la page, l'une après l'autre. */
@@ -353,8 +390,8 @@ h1 {
   animation: draw 1.6s ease-out forwards;
   animation-delay: calc(var(--i) * 90ms);
 }
-.poster-customers circle { fill: var(--c); stroke: var(--map-land); stroke-width: 1.5; }
-.poster-depot { fill: var(--map-depot); stroke: var(--map-land); stroke-width: 3; stroke-linejoin: round; }
+.poster-customers circle { fill: var(--c); stroke: var(--map-land); stroke-width: 0.7; }
+.poster-depot { fill: var(--map-depot); stroke: var(--map-land); stroke-width: 1.4; stroke-linejoin: round; }
 .r0 { --c: var(--route-0); } .r1 { --c: var(--route-1); } .r2 { --c: var(--route-2); }
 .r3 { --c: var(--route-3); } .r4 { --c: var(--route-4); } .r5 { --c: var(--route-5); }
 .r6 { --c: var(--route-6); } .r7 { --c: var(--route-7); } .r8 { --c: var(--route-8); }
@@ -362,37 +399,79 @@ h1 {
 
 @keyframes draw { to { stroke-dashoffset: 0; } }
 
-/* La carte 3D, ajoutée par map.js, apparaît en fondu une fois dessinée. */
+/* La carte 3D, ajoutée par map.js, apparaît en fondu une fois dessinée. Elle ne répond à la souris
+   qu'une fois la présentation effacée. */
 .scene-map {
   position: absolute;
   inset: 0;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.7s ease;
 }
+.is-focus .scene-map { pointer-events: auto; }
 .scene-map .maplibregl-canvas { cursor: grab; }
 .is-dragging .scene-map .maplibregl-canvas { cursor: grabbing; }
 .is-live .scene-map { opacity: 1; }
-.is-live .scene-poster { opacity: 0; }
+.is-live .scene-poster { opacity: 0; visibility: hidden; }
 
-.scene-hint {
+/* Bas de la carte : l'encart de l'instance, l'invitation à faire défiler, la source des données. */
+.scene-foot {
   position: absolute;
-  right: 0.6rem;
-  bottom: 0.5rem;
+  inset: auto 0 0;
   z-index: 2;
-  padding: 0.2rem 0.5rem;
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 0.68rem;
-  opacity: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: 0.75rem 1rem;
+  padding: 0 clamp(0.75rem, 2vw, 1.5rem) 0.85rem;
   pointer-events: none;
-  transition: opacity 0.25s ease;
-  /* Laisse la place du bouton de lecture ; le texte passe sur deux lignes dans un cadre étroit. */
-  max-width: calc(100% - 3.9rem);
-  text-align: right;
 }
-@media (hover: hover) and (pointer: fine) {
-  .is-live .scene-frame:hover .scene-hint { opacity: 1; }
+
+/* L'encart et les boutons de la carte n'apparaissent qu'une fois la présentation effacée. */
+.scene-panel, .scene .maplibregl-ctrl-top-right {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(0.5rem);
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0s 0.35s;
+}
+.is-focus .scene-panel, .is-focus .scene .maplibregl-ctrl-top-right {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.scene-panel {
+  justify-self: start;
+  max-width: 25rem;
+  padding: 0.85rem 1rem 0.8rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 38px var(--shadow);
+  pointer-events: auto;
+}
+.scene-kicker { margin-bottom: 0.3rem; color: var(--accent); }
+.scene-title { font-size: 0.95rem; font-weight: 500; }
+.scene-title span { color: var(--muted); font-weight: 400; }
+.scene-meta, .scene-caption, .scene-hint { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
+.scene-meta { font-variant-numeric: tabular-nums; }
+.scene-caption { margin-top: 0.45rem; font-size: 0.78rem; }
+.scene-caption a { color: inherit; }
+
+/* Commandes : le bouton de lecture, ajouté par map.js, et le rappel des gestes. */
+.scene-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.65rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+.scene:not(.is-live) .scene-controls, .hint-touch { display: none; }
+@media (hover: none), (pointer: coarse) {
+  .hint-mouse { display: none; }
+  .hint-touch { display: block; }
 }
 
 .scene-play, .scene .maplibregl-ctrl-group {
@@ -402,10 +481,7 @@ h1 {
   box-shadow: none;
 }
 .scene-play {
-  position: absolute;
-  left: 0.6rem;
-  bottom: 0.5rem;
-  z-index: 2;
+  flex: none;
   display: grid;
   place-items: center;
   width: 1.9rem;
@@ -419,8 +495,8 @@ h1 {
 .scene-play .icon-play, .is-paused .scene-play .icon-pause { display: none; }
 .is-paused .scene-play .icon-play { display: inline; }
 
-.scene .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 0.5rem 0.6rem 0 0; }
-.scene .maplibregl-ctrl-group button { width: 1.8rem; height: 1.8rem; }
+.scene .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 0.85rem clamp(0.75rem, 2vw, 1.5rem) 0 0; }
+.scene .maplibregl-ctrl-group button { width: 2rem; height: 2rem; }
 .scene .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line); }
 /* Les pictogrammes de MapLibre sont sombres : on les inverse sur fond sombre (light-dark() ne vaut que
    pour les couleurs, d'où les deux sélecteurs). */
@@ -428,6 +504,57 @@ h1 {
 :root[data-theme="dark"] .scene .maplibregl-ctrl-icon { filter: invert(1); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .scene .maplibregl-ctrl-icon { filter: invert(1); }
+}
+
+/* Invitation à faire défiler : d'abord vers la carte, puis vers la rubrique suivante. */
+.scroll-cue {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.95rem 0.5rem 1.1rem;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.scroll-cue:hover { border-color: var(--accent); color: var(--accent); }
+.cue-arrow {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: nudge 1.5s ease-in-out infinite;
+}
+@keyframes nudge {
+  0%, 100% { transform: translateY(-2px); }
+  50% { transform: translateY(2px); }
+}
+/* Sur un petit écran, la présentation peut descendre jusqu'en bas de la carte : l'invitation et la
+   source des données attendent alors qu'elle se soit effacée (classe .is-tall, posée par site.js). */
+.is-tall:not(.is-focus) :is(.scroll-cue, .scene-data) { visibility: hidden; }
+/* Un seul des deux libellés est affiché : vers la carte tant que la présentation est là. */
+.cue-next, .is-focus .cue-explore, html:not(.js) .cue-explore { display: none; }
+.is-focus .cue-next, html:not(.js) .cue-next { display: inline; }
+
+.scene-data {
+  grid-column: 3;
+  justify-self: end;
+  padding: 0.12rem 0.45rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: var(--muted);
+  font-size: 0.64rem;
+  text-align: right;
 }
 
 .scene-tip {
@@ -444,14 +571,6 @@ h1 {
 }
 .scene-tip strong { display: block; font-weight: 500; }
 .scene-tip span { color: var(--muted); }
-
-.scene-title { font-size: 0.95rem; font-weight: 500; }
-.scene-title span { color: var(--muted); font-weight: 400; }
-.scene-meta, .scene-caption, .scene-data { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
-.scene-meta { font-variant-numeric: tabular-nums; }
-.scene-caption { margin-top: 0.5rem; font-size: 0.8rem; }
-.scene-caption a { color: inherit; }
-.scene-data { margin-top: 0.3rem; font-size: 0.68rem; opacity: 0.85; }
 
 
 /* ── Rubriques ───────────────────────────────────────────────────────────── */
@@ -660,9 +779,22 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 
 /* ── Petits écrans ───────────────────────────────────────────────────────── */
 
+/* Écran peu haut : les trois chiffres laissent leur place au texte. */
+@media (max-height: 46rem) {
+  .has-scene .stats { display: none; }
+}
+
 @media (max-width: 60rem) {
-  .hero { grid-template-columns: minmax(0, 1fr); }
-  .scene { max-width: 41rem; }
+  /* Le texte occupe la largeur : le voile couvre toute la carte, plus léger vers le bas. */
+  .hero-veil {
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg) 90%, transparent),
+      color-mix(in srgb, var(--bg) 70%, transparent) 45%,
+      color-mix(in srgb, var(--bg) 62%, transparent) 78%,
+      color-mix(in srgb, var(--bg) 12%, transparent)
+    );
+  }
 }
 
 @media (max-width: 52rem) {
@@ -678,9 +810,21 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
     scrollbar-width: none;
   }
   .bar nav a { font-size: 0.8rem; }
+  .has-scene .hero-intro { padding-block: 1.5rem 5.75rem; }
+  .has-scene .stats { display: none; }
+  .where { margin-top: 0.7rem; }
+  .lead { margin-top: 1rem; font-size: 1rem; line-height: 1.6; }
+  .profile-links { margin-top: 1.3rem; }
   .stats { gap: 1rem 1.4rem; }
-  .scene { padding: 0.75rem; }
-  .scene-frame { aspect-ratio: 4 / 3; }
+  /* Encart, invitation et source des données s'empilent en bas de la carte. */
+  .scene-foot { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.45rem; padding-bottom: 0.5rem; }
+  .scene-panel { justify-self: stretch; max-width: none; padding: 0.6rem 0.8rem; }
+  .scene-kicker, .scene-caption { display: none; }
+  .scene-controls { margin-top: 0.45rem; padding-top: 0.45rem; }
+  .scroll-cue, .scene-data { grid-column: 1; }
+  .scene-data { justify-self: center; text-align: center; }
+  .poster-routes path { stroke-width: 3.2; }
+  .poster-customers circle { r: 4.6px; stroke-width: 1.2; }
   .section { grid-template-columns: minmax(0, 1fr); gap: 1.3rem; padding-block: 2.5rem; }
   .section > h2 { position: static; }
   .timeline li { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
@@ -690,13 +834,16 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .poster-routes path { animation: none; stroke-dashoffset: 0; }
-  .scene-map, .scene-poster { transition: none; }
+  .cue-arrow { animation: none; }
+  .scene-map, .scene-poster, .scene-panel, .scene .maplibregl-ctrl-top-right { transition: none; }
 }
 
 @media print {
-  .site-header, .skip, .toggle, .copy, .scene, .stats { display: none; }
+  .site-header, .skip, .toggle, .copy, .hero-stage, .stats { display: none; }
   .js .panel:not(.open) { display: none; }
-  .hero { grid-template-columns: 1fr; padding-block: 1rem; }
+  .has-scene { display: block; }
+  .has-scene .hero-intro { min-height: 0; padding-block: 1rem; }
+  .has-scene .hero-text { opacity: 1; }
   .section { grid-template-columns: 1fr; gap: 0.8rem; padding-block: 1.2rem; }
   .section > h2 { position: static; }
   .grad { color: var(--text); background: none; }

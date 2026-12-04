@@ -1,6 +1,6 @@
 "use strict";
 
-/* Carte 3D de l'en-tête : une solution de tournées sur une maquette de Lorient, avec MapLibre GL JS.
+/* Carte 3D de l'en-tête : une solution de tournées dans Lorient en relief, avec MapLibre GL JS.
 
    C'est une amélioration progressive. La page affiche d'abord un dessin SVG de la solution ; la
    bibliothèque et les données ne sont chargées que si la carte peut s'afficher, et le dessin reste
@@ -11,11 +11,16 @@
    (variables --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
 
    L'animation tourne en boucle : la solution complète vue de loin, puis les véhicules quittent le
-   dépôt pendant que la caméra descend tourner au-dessus des rues, et remonte à leur retour. */
+   dépôt pendant que la caméra descend tourner au-dessus des rues, et remonte à leur retour.
+
+   La carte occupe toute la largeur de la page, derrière la présentation. Elle ne se manipule
+   qu'une fois celle-ci effacée par le défilement (classe .is-focus posée par static/site.js). La
+   ville n'est connue que sur un disque : la caméra ne peut jamais en montrer le bord (voir constrain). */
 (function () {
   const host = document.querySelector("[data-scene]");
   if (!host || !canRender()) return;
 
+  const hero = host.closest(".hero");
   const frame = host.querySelector(".scene-frame");
   const labels = JSON.parse(host.querySelector(".scene-labels").textContent);
   const assets = labels.assets; // adresses des fichiers à charger, écrites par build.py
@@ -28,11 +33,14 @@
   const DIVE = 5000; // durée d'une descente ou d'une remontée de la caméra, en ms
   const ORBIT = 1.8; // rotation de la caméra, en degrés par seconde
   const IDLE = 7000; // délai avant que la caméra reprenne son programme quand le visiteur l'a déplacée, en ms
-  const BEARING = -24; // orientation de départ, celle du dessin de repli
-  const WIDE_PITCH = 50; // inclinaison de la vue d'ensemble
+  const BEARING = -24; // orientation de départ
+  const WIDE_PITCH = [25, 60]; // inclinaison de la vue d'ensemble : dans un cadre en hauteur, dans un cadre très large
   const CLOSE_PITCH = 60; // inclinaison de la vue rapprochée
+  const MAX_PITCH = 64; // inclinaison maximale : au-delà, la vue porte trop loin pour le disque de ville
+  const EDGE = 2500; // distance minimale du point visé au bord du disque de ville, en mètres
   const CLOSE_SPAN = 880; // largeur de terrain visible au centre de la vue rapprochée, en mètres
   const FOV = 36.87; // angle de champ vertical de MapLibre, en degrés
+  const FOCUS = 0.8; // part du fondu de la présentation à partir de laquelle la carte se manipule (site.js)
 
   function canRender() {
     if (!("DecompressionStream" in window)) return false;
@@ -246,8 +254,7 @@
       high: color("--map-building-high"),
       depot: color("--map-depot"),
       vehicle: color("--map-vehicle"),
-      edge: color("--map-edge"),
-      // Thème sombre : le sol de la maquette y est plus foncé que le gris moyen.
+      // Thème sombre : le sol de la carte y est plus foncé que le gris moyen.
       dark: 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128,
     };
   }
@@ -285,60 +292,182 @@
 
   /* ── Caméra ────────────────────────────────────────────────────────────── */
 
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const HALF = Math.tan(radians(FOV / 2)); // demi-hauteur du cadre, rapportée à la distance de la caméra
+
+  /* Pixels par mètre au point visé pour un niveau de zoom, et l'inverse. */
+  const scaleAt = (scene, zoom) => 2 ** zoom / (78271.517 * Math.cos(radians(scene.centre[1])));
   const zoomFor = (scene, pixelsPerMetre) =>
-    Math.log2(78271.517 * Math.cos((scene.centre[1] * Math.PI) / 180) * pixelsPerMetre);
+    Math.log2(78271.517 * Math.cos(radians(scene.centre[1])) * pixelsPerMetre);
+
+  /* La zone du sol que montre un cadre de `width` x `height` pixels, pour une caméra inclinée de
+     `pitch` degrés et placée à la distance 1 du point qu'elle vise : c'est un trapèze, large au
+     loin. La fonction en renvoie un coin lointain et un coin proche (x vers la droite, y vers
+     l'avant, depuis le point visé) ; les deux autres coins sont leurs symétriques. Tout est
+     proportionnel à la distance de la caméra. */
+  function footprint(width, height, pitch) {
+    const sin = Math.sin(radians(pitch));
+    const cos = Math.cos(radians(pitch));
+    const edge = (side) => {
+      // side = 1 : le bord haut du cadre, le plus lointain ; side = -1 : le bord bas.
+      const t = cos / (cos - side * HALF * sin);
+      return { x: (t * HALF * width) / height, y: t * (sin + side * HALF * cos) - sin };
+    };
+    return { far: edge(1), near: edge(-1) };
+  }
+
+  /* Ramène une caméra dans les limites de la ville : les quatre coins de la zone qu'elle montre
+     doivent rester dans le disque de rayon scene.radius, et le point visé à plus de EDGE mètres de
+     son bord. Si la vue déborde, le zoom est resserré autour du point visé, sauf quand le visiteur
+     ne fait que déplacer la vue (`panning`) : c'est alors le point visé qui est retenu, comme au
+     bord d'une carte. Renvoie le point visé et le zoom corrigés, ou null quand la caméra convient. */
+  function constrain(scene, width, height, camera, panning) {
+    const shape = footprint(width, height, camera.pitch);
+    const depth = height / 2 / HALF; // distance de la caméra au point visé, en pixels
+    const sin = Math.sin(radians(camera.bearing));
+    const cos = Math.cos(radians(camera.bearing));
+    // Les coins, à l'est et au nord du point visé, pour une caméra à la distance 1.
+    const corners = [shape.far, shape.near].flatMap(({ x, y }) =>
+      [x, -x].map((side) => [side * cos + y * sin, y * cos - side * sin]),
+    );
+    const [perLon, perLat] = [scene.scale[0] * scene.unit, scene.scale[1] * scene.unit]; // mètres par degré
+    let east = (camera.center[0] - scene.centre[0]) * perLon;
+    let north = (camera.center[1] - scene.centre[1]) * perLat;
+    let distance = depth / scaleAt(scene, camera.zoom); // distance de la caméra, en mètres
+    let changed = false;
+
+    const core = scene.radius - EDGE;
+    const out = Math.hypot(east, north);
+    if (out > core) {
+      [east, north, changed] = [(east * core) / out, (north * core) / out, true];
+    }
+    if (panning) {
+      // Le coin qui déborde le plus est ramené sur le bord du disque, et ainsi de suite.
+      for (let pass = 0; pass < 12; pass += 1) {
+        let reach = scene.radius;
+        let worst = null;
+        for (const corner of corners) {
+          const far = Math.hypot(east + corner[0] * distance, north + corner[1] * distance);
+          if (far > reach) [reach, worst] = [far, corner];
+        }
+        if (!worst) break;
+        const k = (scene.radius * 0.9995) / reach;
+        east = (east + worst[0] * distance) * k - worst[0] * distance;
+        north = (north + worst[1] * distance) * k - worst[1] * distance;
+        changed = true;
+      }
+    }
+    // La plus grande distance à laquelle chaque coin reste dans le disque : sur la droite qui part
+    // du point visé vers ce coin, c'est une équation du second degré.
+    const inside = scene.radius ** 2 - east ** 2 - north ** 2;
+    const furthest = Math.min(
+      ...corners.map(([x, y]) => {
+        const along = east * x + north * y;
+        const length = x * x + y * y;
+        return (Math.sqrt(along * along + length * inside) - along) / length;
+      }),
+    );
+    if (distance > furthest) [distance, changed] = [furthest, true];
+    if (!changed) return null;
+    return {
+      center: [scene.centre[0] + east / perLon, scene.centre[1] + north / perLat],
+      zoom: zoomFor(scene, depth / distance),
+    };
+  }
 
   /* Les deux vues entre lesquelles la caméra alterne, pour un cadre de `width` x `height` pixels.
 
-     Vue d'ensemble : la plus grande échelle à laquelle le socle entier tient dans le cadre. Vu en
-     perspective, sa moitié proche paraît plus grande que sa moitié lointaine : la caméra vise donc
-     un point situé `back` mètres en deçà du centre du socle, ce qui recentre le socle dans le cadre. */
-  function views(scene, width, height) {
-    const tilt = (WIDE_PITCH * Math.PI) / 180;
-    const depth = height / 2 / Math.tan((FOV * Math.PI) / 360); // distance de la caméra au point visé, en pixels
+     Vue d'ensemble : la plus grande échelle à laquelle le cercle de la solution tient dans le cadre.
+     Vue en perspective, la moitié proche du cercle paraît plus grande que sa moitié lointaine : la
+     caméra vise donc un point situé `back` mètres en deçà de son centre, ce qui le recentre dans le
+     cadre. Si cette vue déborde du disque de ville (c'est le cas d'un cadre étroit), elle est
+     resserrée juste assez pour y tenir, et la solution n'est alors vue qu'en partie.
+
+     `clear` est la hauteur, en bas du cadre, que l'encart de l'instance recouvre sur un écran
+     étroit : les deux vues se centrent dans la partie du cadre qui reste dégagée. */
+  function views(scene, width, height, clear) {
+    const middle = clear / 2; // centre de la partie dégagée, en pixels au-dessus du centre du cadre
+    // Incliné de `pitch`, le cercle de la solution paraît 1 / cos(pitch) fois plus large que haut.
+    // L'inclinaison choisie lui donne à peu près la forme de la partie dégagée : c'est elle qui
+    // demande le moins de recul, donc le moins de ville autour de la solution.
+    const matching = (Math.acos(Math.min(1, (height - clear) / width)) * 180) / Math.PI - 4;
+    const pitch = Math.min(WIDE_PITCH[1], Math.max(WIDE_PITCH[0], matching));
+    const tilt = radians(pitch);
+    const depth = height / 2 / HALF; // distance de la caméra au point visé, en pixels
+    const reach = scene.reach + 60; // la solution et une petite marge, en mètres
+    const shape = footprint(width, height, pitch);
+
+    /* Le cercle de la solution à l'écran, la caméra visant `back` mètres en deçà de son centre. */
     const extent = (scale, back) => {
       let right = 0;
       let top = -Infinity;
       let bottom = Infinity;
       for (let step = 0; step < 72; step += 1) {
         const angle = (step * Math.PI) / 36;
-        const forward = scale * (scene.radius * Math.sin(angle) + back);
+        const forward = scale * (reach * Math.sin(angle) + back);
         const z = depth + forward * Math.sin(tilt);
-        if (z < depth * 0.1) return null; // le bord du socle passerait derrière la caméra
-        right = Math.max(right, (depth * scale * scene.radius * Math.cos(angle)) / z);
+        if (z < depth * 0.1) return null; // le bord du cercle passerait derrière la caméra
+        right = Math.max(right, (depth * scale * reach * Math.cos(angle)) / z);
         const y = (depth * forward * Math.cos(tilt)) / z;
         top = Math.max(top, y);
         bottom = Math.min(bottom, y);
       }
       return { right, top, bottom };
     };
-    let low = 0;
-    let high = 1;
-    let back = 0;
-    for (let round = 0; round < 24; round += 1) {
-      const scale = (low + high) / 2;
-      let candidate = back;
-      let fits = false;
-      for (let pass = 0; pass < 5; pass += 1) {
-        const box = extent(scale, candidate);
-        if (!box) {
-          fits = false;
-          break;
-        }
-        fits = 2 * box.right <= width * 0.95 && box.top - box.bottom <= height * 0.92;
-        candidate -= (box.top + box.bottom) / 2 / (scale * Math.cos(tilt));
+    /* Le décalage qui centre le cercle dans la hauteur dégagée, à partir d'une première estimation.
+       Il reste entre zéro et le rayon du cercle : la caméra vise toujours un point de la solution. */
+    const centred = (scale, back) => {
+      for (let pass = 0; pass < 6; pass += 1) {
+        const box = extent(scale, back);
+        if (!box) break;
+        const error = (box.top + box.bottom) / 2 - middle;
+        back = Math.min(reach, Math.max(0, back - error / (scale * Math.cos(tilt))));
       }
-      if (fits) {
-        low = scale;
-        back = candidate;
-      } else {
-        high = scale;
-      }
-    }
-    return {
-      wide: { zoom: zoomFor(scene, low), pitch: WIDE_PITCH, back },
-      close: { zoom: zoomFor(scene, width / CLOSE_SPAN), pitch: CLOSE_PITCH },
+      return back;
     };
+    const fitsFrame = (scale, back) => {
+      const box = extent(scale, back);
+      return Boolean(box) && 2 * box.right <= width * 0.95 && box.top - box.bottom <= (height - clear) * 0.93;
+    };
+    const fitsCity = (scale, back) => {
+      const distance = depth / scale;
+      return [shape.far, shape.near].every(
+        ({ x, y }) => Math.hypot(x * distance, y * distance - back) <= scene.radius * 0.998,
+      );
+    };
+    /* Dichotomie : l'échelle à laquelle `test` devient vrai, entre `bad` (faux) et `good` (vrai). */
+    const search = (bad, good, back, test) => {
+      for (let round = 0; round < 24; round += 1) {
+        const scale = (bad + good) / 2;
+        const candidate = centred(scale, back);
+        if (test(scale, candidate)) [good, back] = [scale, candidate];
+        else bad = scale;
+      }
+      return [good, back];
+    };
+
+    let [scale, back] = search(1, 1e-5, 0, fitsFrame);
+    if (!fitsCity(scale, back)) [scale, back] = search(scale, scale * 8, back, fitsCity);
+    // Vue rapprochée : le dépôt au centre de la partie dégagée, donc `middle` pixels au-dessus du
+    // centre du cadre. La caméra vise pour cela un point situé un peu en deçà du dépôt.
+    const close = width / CLOSE_SPAN;
+    const near = radians(CLOSE_PITCH);
+    return {
+      wide: { zoom: zoomFor(scene, scale), pitch, back },
+      close: {
+        zoom: zoomFor(scene, close),
+        pitch: CLOSE_PITCH,
+        back: (middle * depth) / (close * (depth * Math.cos(near) - middle * Math.sin(near))),
+      },
+    };
+  }
+
+  /* Le cadre de la carte : ses dimensions et la hauteur que l'encart de l'instance y recouvre en bas.
+     Sur un écran large, l'encart n'occupe qu'un coin et rien n'est compté. */
+  function layout() {
+    const panel = host.querySelector(".scene-panel");
+    const covered = panel && panel.offsetWidth > 0.7 * frame.clientWidth;
+    return [frame.clientWidth, frame.clientHeight, covered ? host.querySelector(".scene-foot").offsetHeight : 0];
   }
 
   /* ── Carte ─────────────────────────────────────────────────────────────── */
@@ -351,7 +480,6 @@
     const spike = (demand) => 20 + 110 * Math.sqrt(demand / maxDemand);
 
     const sources = {
-      land: polygons(layers.land),
       water: polygons(layers.water),
       green: polygons(layers.green),
       pier_areas: polygons(layers.pier_areas),
@@ -393,7 +521,7 @@
         Object.entries(sources).map(([name, data]) => [name, { type: "geojson", data, maxzoom: 15 }]),
       ),
       layers: [
-        { id: "land", type: "fill", source: "land", paint: { "fill-color": colors.land } },
+        { id: "land", type: "background", paint: { "background-color": colors.land } },
         { id: "water", type: "fill", source: "water", paint: { "fill-color": colors.water } },
         { id: "green", type: "fill", source: "green", paint: { "fill-color": colors.green } },
         { id: "pier-areas", type: "fill", source: "pier_areas", paint: { "fill-color": colors.land } },
@@ -428,7 +556,6 @@
             ],
           },
         },
-        { id: "edge", type: "line", source: "land", paint: { "line-color": colors.edge, "line-width": 1.5 } },
       ],
     };
     // Chaque tournée a sa source et ses calques : son dégradé avance avec son véhicule.
@@ -522,7 +649,7 @@
       },
     );
 
-    const view = views(scene, container.clientWidth, container.clientHeight).wide;
+    const view = views(scene, ...layout()).wide;
     const map = new maplibregl.Map({
       container,
       style,
@@ -530,9 +657,10 @@
       zoom: view.zoom,
       pitch: view.pitch,
       bearing: BEARING,
-      minZoom: 11,
+      minZoom: view.zoom - 0.01, // on ne recule pas au-delà de la vue d'ensemble
       maxZoom: 17.5,
-      maxPitch: 68,
+      maxPitch: MAX_PITCH,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       renderWorldCopies: false,
       attributionControl: false,
       dragPan: false,
@@ -545,6 +673,20 @@
         map.addImage("depot-star", starImage(colors.depot, colors.land), { pixelRatio: 2 });
       }
     });
+    // Tout mouvement de caméra, qu'il vienne du visiteur ou de l'animation, passe par cette limite.
+    map.transformCameraUpdate = (next) => {
+      const same = (a, b) => Math.abs(a - b) < 1e-6;
+      const panning =
+        same(next.zoom, map.getZoom()) && same(next.pitch, map.getPitch()) && same(next.bearing, map.getBearing());
+      const camera = {
+        center: [next.center.lng, next.center.lat],
+        zoom: next.zoom,
+        pitch: next.pitch,
+        bearing: next.bearing,
+      };
+      const fixed = constrain(scene, container.clientWidth, container.clientHeight, camera, panning);
+      return fixed ? { center: new maplibregl.LngLat(fixed.center[0], fixed.center[1]), zoom: fixed.zoom } : {};
+    };
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.getCanvas().setAttribute("aria-label", labels.map);
     return map;
@@ -553,14 +695,13 @@
   function applyTheme(map, routes) {
     const colors = palette();
     const routeColor = byRoute(colors.routes);
-    map.setPaintProperty("land", "fill-color", colors.land);
+    map.setPaintProperty("land", "background-color", colors.land);
     map.setPaintProperty("water", "fill-color", colors.water);
     map.setPaintProperty("green", "fill-color", colors.green);
     map.setPaintProperty("pier-areas", "fill-color", colors.land);
     map.setPaintProperty("pier-lines", "line-color", colors.land);
     map.setPaintProperty("rails", "line-color", colors.rail);
     map.setPaintProperty("roads", "line-color", colors.road);
-    map.setPaintProperty("edge", "line-color", colors.edge);
     map.setPaintProperty("buildings", "fill-extrusion-color", byHeight(colors));
     map.setPaintProperty("customers", "circle-color", routeColor);
     map.setPaintProperty("customers", "circle-stroke-color", colors.land);
@@ -603,8 +744,9 @@
     const canvas = map.getCanvas();
     const container = map.getContainer();
     let colors = applyTheme(map, routes);
-    let view = views(scene, container.clientWidth, container.clientHeight);
+    let view = views(scene, ...layout());
     let drag = null;
+    let aside = { left: 0, top: 0 }; // place que la présentation occupe devant la carte, en pixels
     const drawing = (Math.max(...routes.map((route) => route.length)) / SPEED) * 1000;
     const cycle = HOLD + drawing + DIVE / 2; // solution complète, trajet des véhicules, fin de la remontée
     const state = {
@@ -628,16 +770,39 @@
       return down - up;
     };
 
+    /* La place que prend la présentation devant la carte : à gauche sur un écran large, en haut
+       sinon. Mesurée dans la section, elle ne dépend pas du défilement. */
+    function measureAside() {
+      const text = hero && hero.querySelector(".hero-text");
+      if (!text) return { left: 0, top: 0 };
+      const box = text.getBoundingClientRect();
+      const base = hero.getBoundingClientRect();
+      const right = box.right - base.left;
+      if (right < 0.6 * container.clientWidth) return { left: right, top: 0 };
+      return { left: 0, top: Math.min(box.bottom - base.top, 0.55 * container.clientHeight) };
+    }
+
+    /* Tant que la présentation est affichée, la vue rapprochée se joue dans la partie du cadre
+       qu'elle laisse libre : le dépôt y est décalé, puis revient au centre quand elle s'efface. */
+    function padding(k) {
+      const fade = hero ? Number(hero.style.getPropertyValue("--fade")) || 0 : 1;
+      const share = k * (1 - smooth(fade / FOCUS));
+      return { left: aside.left * share, top: aside.top * share, right: 0, bottom: 0 };
+    }
+
     function camera() {
       const k = closeness();
-      const heading = (state.bearing * Math.PI) / 180;
+      const heading = radians(state.bearing);
       const back = view.wide.back;
       const wide = offset(scene, scene.centre, -back * Math.sin(heading), -back * Math.cos(heading));
+      const near = view.close.back;
+      const close = offset(scene, scene.depot, -near * Math.sin(heading), -near * Math.cos(heading));
       return {
-        center: [mix(wide[0], scene.depot[0], k), mix(wide[1], scene.depot[1], k)],
+        center: [mix(wide[0], close[0], k), mix(wide[1], close[1], k)],
         zoom: mix(view.wide.zoom, view.close.zoom, k),
         pitch: mix(view.wide.pitch, view.close.pitch, k),
         bearing: state.bearing,
+        padding: padding(k),
       };
     }
 
@@ -649,6 +814,8 @@
         target.center = [mix(from.center[0], target.center[0], t), mix(from.center[1], target.center[1], t)];
         target.zoom = mix(from.zoom, target.zoom, t);
         target.pitch = mix(from.pitch, target.pitch, t);
+        target.padding.left = mix(from.padding.left, target.padding.left, t);
+        target.padding.top = mix(from.padding.top, target.padding.top, t);
         if (t >= 1) state.blend = null;
       }
       map.jumpTo(target);
@@ -688,7 +855,12 @@
       state.bearing = map.getBearing();
       state.blend = {
         start: now,
-        from: { center: map.getCenter().toArray(), zoom: map.getZoom(), pitch: map.getPitch() },
+        from: {
+          center: map.getCenter().toArray(),
+          zoom: map.getZoom(),
+          pitch: map.getPitch(),
+          padding: map.getPadding(),
+        },
       };
     }
 
@@ -737,7 +909,7 @@
       schedule();
     };
     button.addEventListener("click", () => setPlaying(!state.playing));
-    frame.appendChild(button);
+    host.querySelector(".scene-controls").prepend(button);
     setPlaying(state.playing);
 
     // La caméra s'efface dès que le visiteur agit sur la carte : pincement, clavier, boutons de zoom.
@@ -757,16 +929,8 @@
       { capture: true },
     );
 
-    /* Ramène un point sur le socle : la vue ne peut pas quitter la maquette. */
-    const onBase = ([lon, lat]) => {
-      const east = (lon - scene.centre[0]) * scene.scale[0] * scene.unit;
-      const north = (lat - scene.centre[1]) * scene.scale[1] * scene.unit;
-      const k = Math.min(1, scene.radius / Math.hypot(east, north));
-      return [scene.centre[0] + (lon - scene.centre[0]) * k, scene.centre[1] + (lat - scene.centre[1]) * k];
-    };
-
-    // À la souris, comme dans une visionneuse 3D : glisser fait tourner et basculer la maquette,
-    // glisser avec le bouton droit la fait coulisser.
+    // À la souris, comme dans une visionneuse 3D : glisser fait tourner et basculer la ville,
+    // glisser avec le bouton droit la fait coulisser (dans les limites que fixe constrain).
     canvas.addEventListener("pointerdown", (event) => {
       if (event.pointerType !== "mouse" || (event.button !== 0 && event.button !== 2)) return;
       takeOver();
@@ -782,7 +946,7 @@
         const from = map.unproject([drag.x - box.left, drag.y - box.top]);
         const to = map.unproject([event.clientX - box.left, event.clientY - box.top]);
         const centre = map.getCenter();
-        map.jumpTo({ center: onBase([centre.lng + from.lng - to.lng, centre.lat + from.lat - to.lat]) });
+        map.jumpTo({ center: [centre.lng + from.lng - to.lng, centre.lat + from.lat - to.lat] });
       } else {
         map.jumpTo({
           bearing: map.getBearing() + (event.clientX - drag.x) * 0.35,
@@ -857,12 +1021,30 @@
       state.last = 0;
       schedule();
     });
-    new ResizeObserver(() => {
+    const resize = () => {
       if (!container.clientWidth || !container.clientHeight) return; // cadre masqué
       map.resize();
-      view = views(scene, container.clientWidth, container.clientHeight);
+      view = views(scene, ...layout());
+      map.setMinZoom(view.wide.zoom - 0.01);
+      aside = measureAside();
+      // Une vue réglée par le visiteur peut déborder du disque de ville dans le nouveau cadre.
       if (state.auto) moveCamera(performance.now());
-    }).observe(container);
+      else map.jumpTo({ center: map.getCenter() });
+    };
+    const sizes = new ResizeObserver(resize);
+    sizes.observe(container);
+    sizes.observe(host.querySelector(".scene-foot"));
+    if (hero) sizes.observe(hero.querySelector(".hero-text"));
+    aside = measureAside();
+
+    // Quand la présentation revient devant la carte, celle-ci ne se manipule plus.
+    if (hero) {
+      new MutationObserver(() => {
+        if (hero.classList.contains("is-focus")) return;
+        release();
+        tip.hidden = true;
+      }).observe(hero, { attributes: true, attributeFilter: ["class"] });
+    }
 
     moveCamera(performance.now());
     draw();
