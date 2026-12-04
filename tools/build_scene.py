@@ -85,6 +85,19 @@ TREE_ROW_STEP = 9
 CONIFERS = {"needleleaved": 0.9, "mixed": 0.4, "broadleaved": 0.03, None: 0.15}
 # Un arbre semé reste à cette distance, en mètres, des grands axes, des rues et des dessertes.
 ROAD_CLEARANCE = {0: 9, 1: 6, 2: 3.5}
+# Les caisses livrées à un client s'empilent sur le toit de son bâtiment : celui où il se trouve, ou
+# le plus proche à moins de PILE_REACH mètres. Le tas se tient à PILE_MARGIN mètres au moins du bord
+# du toit, si le toit est assez grand. Sans bâtiment, il est posé au sol, là où est le client.
+PILE_REACH = 6
+PILE_MARGIN = 3
+# Le dépôt est un modèle (tools/build_depot.py) posé sur un terrain, au bord d'une rue que prennent
+# les tournées en le quittant. DEPOT_LOT : la profondeur du terrain, puis sa largeur le long de la
+# rue, en mètres. Le modèle, que static/map.js agrandit comme les camions vus de près (deux fois), doit
+# y tenir. DEPOT_SETBACK : la distance de l'axe de la rue au terrain. DEPOT_CLEARANCE : la marge,
+# autour du terrain, où les bâtiments et les arbres sont retirés.
+DEPOT_LOT = (36, 44)
+DEPOT_SETBACK = 6
+DEPOT_CLEARANCE = 1.5
 EARTH_RADIUS = 6371008.8
 LON0 = (SCENE["west"] + SCENE["east"]) / 2
 LAT0 = (SCENE["south"] + SCENE["north"]) / 2
@@ -570,13 +583,68 @@ def pack(layers):
     return bytes(out)
 
 
-def build_trees(base, planted, core, water, solid, roads, rails):
+def depot_site(instance, footprints, roads, water):
+    """Choisit le terrain du dépôt : son contour, son centre et la direction de la rue vue du terrain,
+    en degrés depuis l'est.
+
+    Le terrain borde une des rues que prennent les tournées en quittant le dépôt, d'un côté ou de
+    l'autre, le dépôt devant lui. Parmi ces emplacements, celui qui coûte le moins de bâtiments est
+    retenu, de préférence sans couper d'autre rue ni toucher à l'eau, et à l'écart des clients.
+    """
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+
+    nodes = instance["nodes"]
+    depot = xy(nodes[0]["lon"], nodes[0]["lat"])
+    customers = [Point(xy(node["lon"], node["lat"])) for node in nodes[1:]]
+    depth, width = DEPOT_LOT
+    around = Point(depot).buffer(depth + width)
+    built = unary_union([polygon for polygon in footprints if polygon.intersects(around)])
+    streets = unary_union([line for line in roads if line.intersects(around)])
+    # Les directions des rues au départ du dépôt, sans doublon (à 20 degrés près).
+    angles = []
+    for route in instance["routes"]:
+        for arc in (route["arcs"][0], route["arcs"][-1][::-1]):
+            line = LineString([xy(lon, lat) for lon, lat in arc])
+            if line.length < 20:
+                continue
+            (ax, ay), (bx, by) = line.interpolate(0).coords[0], line.interpolate(20).coords[0]
+            angle = math.atan2(by - ay, bx - ax) % math.pi
+            if all(abs(math.remainder(angle - other, math.pi)) > math.radians(20) for other in angles):
+                angles.append(angle)
+    best = None
+    for angle in angles:
+        ux, uy = math.cos(angle), math.sin(angle)
+        for side in (1, -1):
+            nx, ny = -uy * side, ux * side  # de la rue vers le fond du terrain
+            # Le terrain glisse le long de la rue, tant que le dépôt reste devant lui.
+            for shift in range(6 - width // 2, width // 2 - 5, 4):
+                fx = depot[0] + ux * shift + nx * DEPOT_SETBACK
+                fy = depot[1] + uy * shift + ny * DEPOT_SETBACK
+                lot = Polygon(
+                    (fx + ux * along * width / 2 + nx * back * depth, fy + uy * along * width / 2 + ny * back * depth)
+                    for along, back in ((-1, 0), (1, 0), (1, 1), (-1, 1))
+                )
+                cost = lot.intersection(built).area + 2 * abs(shift)
+                cost += 40 * lot.buffer(-1).intersection(streets).length + 20 * lot.intersection(water).area
+                if any(lot.distance(customer) < 8 for customer in customers):
+                    cost += 1e6
+                if best is None or cost < best[0]:
+                    centre = (fx + nx * depth / 2, fy + ny * depth / 2)
+                    best = (cost, lot, centre, math.degrees(math.atan2(-ny, -nx)))
+    if best is None:
+        sys.exit("Dépôt : aucune rue au bord de laquelle poser son terrain.")
+    return best[1:]
+
+
+def build_trees(base, planted, core, water, solid, roads, rails, lot):
     """Les arbres de la partie de la ville vue de près : la couche, puis leur nombre par origine.
 
     Trois origines : les arbres et les alignements relevés dans OpenStreetMap, placés tels quels ;
     les bois, remplis d'arbres ; les parcs, jardins et cimetières, plantés plus clair. Un arbre semé
     ne tombe ni dans l'eau, ni sur un bâtiment, une rue ou une voie ferrée, ni contre un arbre relevé.
-    Le tirage est toujours le même : deux exécutions donnent les mêmes arbres.
+    Aucun arbre ne reste sur le terrain du dépôt, `lot`. Le tirage est toujours le même : deux
+    exécutions donnent les mêmes arbres.
 
     La couche a deux objets, les feuillus puis les résineux, chacun fait d'une seule suite de points.
     """
@@ -624,7 +692,8 @@ def build_trees(base, planted, core, water, solid, roads, rails):
     shapely.prepare(core)
     for conifer, points in mapped.items():
         points = np.array(points).reshape(-1, 2)
-        mapped[conifer] = points[shapely.contains_xy(core, points[:, 0], points[:, 1])]
+        points = points[shapely.contains_xy(core, points[:, 0], points[:, 1])]
+        mapped[conifer] = points[~shapely.contains_xy(lot, points[:, 0], points[:, 1])]
 
     # Les arbres semés, dans les bois (rangés par part de résineux) puis dans les parcs.
     woods, parks = {}, []
@@ -655,6 +724,7 @@ def build_trees(base, planted, core, water, solid, roads, rails):
     for conifer in (False, True):
         points = np.concatenate(sown[conifer])
         points = points[~shapely.contains_xy(water, points[:, 0], points[:, 1])]
+        points = points[~shapely.contains_xy(lot, points[:, 0], points[:, 1])]
         points = clear(points, solid, 2.5)
         for road_class, distance in ROAD_CLEARANCE.items():
             points = clear(points, roads[road_class], distance)
@@ -686,8 +756,9 @@ def scene_disc(instance):
     return Point(cx, cy).buffer(DATA_RADIUS, quad_segs=48), (cx, cy), reach
 
 
-def build_city(disc, centre):
-    """Lit les données ouvertes et renvoie les couches de la ville, plus l'eau pour le dessin de repli."""
+def build_city(disc, centre, instance):
+    """Lit les données ouvertes et renvoie les couches de la ville, l'eau pour le dessin de repli,
+    les toits (voir build_piles) et le terrain du dépôt (voir depot_site)."""
     from shapely.geometry import LineString, Point, Polygon, box
     from shapely.ops import linemerge, unary_union
     from shapely.prepared import prep
@@ -738,28 +809,54 @@ def build_city(disc, centre):
         merged = lines_of(linemerge(lines).intersection(core if road_class == 2 else disc))
         road_features += line_layer(merged, 1.0 if road_class == 2 else 1.5, road_class)
 
-    building_features, solid = [], []  # `solid` : les bâtiments de la partie vue de près
+    # Les contours des bâtiments, chacun avec sa hauteur par pas de 50 cm.
+    footprints = []
     for feature in buildings:
         properties = feature["properties"]
         height = properties.get("hauteur") or 3.0 * (properties.get("nombre_d_etages") or 1)
         if properties.get("construction_legere"):
             height = min(height, 4.0)
-        attr = max(2, min(255, round(height * 2)))  # hauteur par pas de 50 cm
+        attr = max(2, min(255, round(height * 2)))
         for rings in feature["geometry"]["coordinates"]:
             shell, *holes = ([xy(point[0], point[1]) for point in ring] for ring in rings)
             polygon = Polygon(shell, holes)
             if not polygon.is_valid:
                 polygon = polygon.buffer(0)
-            if polygon.is_empty or not inside.contains(polygon.centroid):
-                continue
-            # Tolérance de simplification en mètres, surface minimale en m², pas de grille.
-            close = near.contains(polygon.centroid)
-            if close:
-                solid.append(polygon)
-            detail = (0.5, 12, 1) if close else (1.5, 40, round(1 / UNIT))
-            building_features += polygon_layer([polygon], *detail[:2], attr, detail[2])
+            if not polygon.is_empty:
+                footprints.append((polygon, attr))
+
+    # Le terrain du dépôt, débarrassé de ses bâtiments : ceux qui le débordent sont coupés à son bord.
+    streets = [line for lines in by_class.values() for line in lines]
+    lot, lot_centre, lot_heading = depot_site(instance, [polygon for polygon, _ in footprints], streets, water)
+    cleared = lot.buffer(DEPOT_CLEARANCE, join_style="mitre")
+    razed = 0
+    # `solid` : les bâtiments de la partie vue de près ; `roofs` : ceux d'entre eux que la carte
+    # dessine, chacun avec sa hauteur en mètres.
+    building_features, solid, roofs = [], [], []
+    for polygon, attr in footprints:
+        if polygon.intersects(cleared):
+            polygon = polygon.difference(cleared)
+            razed += 1
+        if polygon.is_empty or not inside.contains(polygon.centroid):
+            continue
+        # Tolérance de simplification en mètres, surface minimale en m², pas de grille.
+        close = near.contains(polygon.centroid)
+        if close:
+            solid.append(polygon)
+        detail = (0.5, 12, 1) if close else (1.5, 40, round(1 / UNIT))
+        drawn = polygon_layer([polygon], *detail[:2], attr, detail[2])
+        if close and drawn:
+            roofs += [(part, attr / 2) for part in polygons_of(polygon) if part.area >= detail[1]]
+        building_features += drawn
     building_features.sort(key=morton)
-    tree_features, trees = build_trees(base, planted, core, water, solid, by_class, rails)
+    tree_features, trees = build_trees(base, planted, core, water, solid, by_class, rails, cleared)
+    depth, width = DEPOT_LOT
+    print(f"Dépôt : terrain de {width} m sur {depth}, {razed} bâtiments retirés ou coupés.", file=sys.stderr)
+    site = {
+        "at": [round(value, 6) for value in lonlat(*lot_centre)],
+        "heading": round(lot_heading, 1),
+        "lot": [depth, width],
+    }
     print(f"Arbres : {trees['relevés']} relevés dans OpenStreetMap, {trees['semés']} semés.", file=sys.stderr)
 
     layers = [
@@ -772,7 +869,39 @@ def build_city(disc, centre):
         building_features,
         tree_features,
     ]
-    return layers, water
+    return layers, water, roofs, site
+
+
+def build_piles(nodes, roofs):
+    """Où s'empilent les caisses livrées à chaque nœud : longitude, latitude, hauteur du sol en mètres.
+
+    Sur le toit du bâtiment du client, au point le plus proche de lui où le tas tient à l'écart des
+    bords ; à défaut de bâtiment, au sol, là où est le client. `roofs` vient de build_city.
+    """
+    import shapely
+    from shapely.geometry import Point
+    from shapely.ops import nearest_points
+    from shapely.strtree import STRtree
+
+    polygons = [polygon for polygon, _ in roofs]
+    tree = STRtree(polygons)
+    piles = []
+    for node in nodes:
+        point = Point(xy(node["lon"], node["lat"]))
+        nearest = tree.nearest(point) if polygons else None
+        if nearest is None or polygons[nearest].distance(point) > PILE_REACH:
+            piles.append([round(node["lon"], 6), round(node["lat"], 6), 0])
+            continue
+        roof, height = roofs[nearest]
+        inner = roof.buffer(-PILE_MARGIN)
+        if inner.is_empty:
+            # Un toit trop petit pour la marge : le tas se met au plus loin de ses bords.
+            spot = Point(shapely.maximum_inscribed_circle(roof).coords[0])
+        else:
+            spot = nearest_points(inner, point)[0]
+        lon, lat = lonlat(spot.x, spot.y)
+        piles.append([round(lon, 6), round(lat, 6), height if height % 1 else int(height)])
+    return piles
 
 
 # ── Étape 3 : les tournées et le dessin de repli ─────────────────────────────────────────
@@ -889,7 +1018,7 @@ def main():
         print(f"Attention : {instance['straight_arcs']} arcs tracés en ligne droite, faute de chemin.", file=sys.stderr)
 
     disc, centre, reach = scene_disc(instance)
-    layers, water = build_city(disc, centre)
+    layers, water, roofs, site = build_city(disc, centre, instance)
     route_features, lengths, limits = build_routes(instance)
     packed = pack([*layers, route_features])
     deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
@@ -897,6 +1026,7 @@ def main():
 
     route_of = {stop: index for index, route in enumerate(instance["routes"]) for stop in route["stops"]}
     nodes = instance["nodes"]
+    piles = build_piles(nodes, roofs)
     scene = {
         "name": instance["name"],
         "city": INSTANCE["city"],
@@ -917,8 +1047,23 @@ def main():
         "reach": round(reach),  # rayon du plus petit cercle qui contient la solution, en mètres
         "layers": ["water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "trees", "routes"],
         "depot": [round(nodes[0]["lon"], 6), round(nodes[0]["lat"], 6)],
+        # Le terrain du dépôt, où static/map.js pose son modèle : son centre (`at`), la direction de
+        # la rue vue du terrain, en degrés depuis l'est (`heading`), puis sa profondeur et sa largeur
+        # le long de la rue, en mètres (`lot`).
+        "site": site,
+        # Un client : longitude, latitude, demande, tournée, catégorie, nom, puis l'endroit où
+        # s'empilent les caisses qu'il reçoit (longitude, latitude, hauteur du sol : celle du toit
+        # de son bâtiment, ou zéro).
         "nodes": [
-            [round(node["lon"], 6), round(node["lat"], 6), node["demand"], route_of[index], node["category"], node["name"]]
+            [
+                round(node["lon"], 6),
+                round(node["lat"], 6),
+                node["demand"],
+                route_of[index],
+                node["category"],
+                node["name"],
+                piles[index],
+            ]
             for index, node in enumerate(nodes)
             if index
         ],
@@ -952,6 +1097,8 @@ def main():
     )
     print(f"{scene['name']} : {scene['customers']} clients, {len(scene['routes'])} tournées, coût {scene['cost']:g}.")
     print(f"Couches : {counts}.")
+    on_roof = sum(1 for pile in piles[1:] if pile[2])
+    print(f"Caisses livrées : {on_roof} tas sur un toit, {len(piles) - 1 - on_roof} au sol.")
     print(f"static/scene/lorient.bin : {len(compressed) / 1024:.0f} Ko ({len(packed) / 1024:.0f} Ko décompressé).")
 
 

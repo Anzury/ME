@@ -70,6 +70,12 @@
   --map-building-low: light-dark(#fbfcf2, #45453a);
   --map-building-high: light-dark(#cbc78f, #86834a);
   --map-depot: light-dark(#a75219, #d27333);
+  /* Le dépôt : ses murs, son toit, sa cour et les caisses qui y attendent. Ses bandeaux et ses
+     étoiles prennent la couleur ci-dessus. */
+  --map-depot-wall: light-dark(#fbfaee, #77745f);
+  --map-depot-roof: light-dark(#dcd9bf, #55533f);
+  --map-depot-yard: light-dark(#e2e1c9, #383830);
+  --map-depot-crate: light-dark(#c8a45e, #ad8c4f);
   /* Les camions : plateau et ridelles, châssis et pneus, vitres, phares. Leur cabine et leurs
      caisses prennent la couleur de la tournée, leurs feux arrière celle du dépôt. */
   --map-vehicle: light-dark(#f6f7ea, #f7f8ea);

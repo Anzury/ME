@@ -10,8 +10,9 @@ Il écrit deux fichiers, à committer :
     static/scene/truck.bin    le maillage que static/map.js dessine sur la carte, compressé
 
 Le camion est un porteur à plateau chargé de caisses. Sur la carte, la cabine prend la couleur de la
-tournée et les caisses disparaissent une à une au fil des livraisons : la dernière du nom est la
-première déchargée.
+tournée et les caisses quittent le camion une à une au fil des livraisons, pour s'empiler chez le
+client : la dernière du nom est la première déchargée. La carte dessine les caisses déchargées
+d'après la première du camion : elles ont toutes la même forme.
 
 Un modèle retouché à la main se réexporte sans être reconstruit :
 
@@ -67,7 +68,9 @@ SLOT = {name: index for index, name in enumerate(MATERIALS)}
 CAB = {"rear": 1.55, "front": 3.55, "floor": 0.60, "belt": 1.72, "roof": 2.98, "rake": 0.43, "half": 1.30}
 BED = {"rear": -3.60, "front": 1.42, "half": 1.36, "under": 0.95, "floor": 1.12, "side": 1.52, "head": 2.75}
 WHEEL = {"radius": 0.52, "inner": 0.98, "outer": 1.50, "axles": (2.60, -2.00), "segments": 16}
-CRATES = {"along": 4, "across": 2, "layers": 2, "height": 0.78, "gap": 0.10, "bevel": 0.05}
+# Les caisses : assez nombreuses pour que chaque client d'une tournée en reçoive au moins une, et
+# d'autant plus que sa demande est grande (static/map.js les répartit).
+CRATES = {"along": 6, "across": 3, "layers": 3, "height": 0.52, "gap": 0.08, "bevel": 0.04}
 
 
 # ── Modélisation ─────────────────────────────────────────────────────────────────────────

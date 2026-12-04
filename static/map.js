@@ -7,14 +7,15 @@
    en place sans WebGL ou en mode économie de données.
 
    Les données viennent de tools/build_scene.py : static/scene/lorient.json (l'instance) et
-   static/scene/lorient.bin (la géométrie). Le camion et les arbres viennent de tools/build_truck.py et
-   de tools/build_trees.py, qui les modélisent dans Blender : static/scene/truck.bin et trees.bin. Les couleurs sont lues dans la feuille de style (variables
-   --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
+   static/scene/lorient.bin (la géométrie). Le camion, les arbres et le dépôt viennent de
+   tools/build_truck.py, tools/build_trees.py et tools/build_depot.py, qui les modélisent dans
+   Blender : static/scene/truck.bin, trees.bin et depot.bin. Les couleurs sont lues dans la feuille de
+   style (variables --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
 
    L'animation tourne en boucle : la solution complète vue de loin, puis les camions quittent le
    dépôt l'un après l'autre. Chaque camion part chargé de sa tournée, roule à la limite de vitesse de
-   chaque rue (en accéléré, voir PACE) et s'arrête chez chaque client : ses caisses disparaissent à
-   mesure de la demande livrée, et l'aiguille du client s'élève à ce moment-là. La caméra descend
+   chaque rue (en accéléré, voir PACE) et s'arrête chez chaque client : il y décharge des caisses,
+   d'autant plus nombreuses que la demande est grande, qui s'empilent chez le client. La caméra descend
    à hauteur de rue pour suivre un camion un moment, remonte montrer la vue d'ensemble quelques
    secondes, puis redescend vers un autre, tant qu'il reste des livraisons à voir. Chaque tour
    s'ouvre sur un camion différent. De loin, les camions sont des pions agrandis ; de près, ils
@@ -40,9 +41,15 @@
   // en longueurs de camion, qu'un vrai. À 1, l'animation est en temps réel.
   const PACE = 3;
   const ACCEL = 1.5; // accélération et freinage d'un camion, en m/s² (avant l'accéléré)
-  const DWELL = 1.5; // durée d'une livraison à l'écran, en secondes
+  // Une livraison, à l'écran : le camion reste DWELL secondes chez un client pour y laisser une
+  // caisse, et UNLOAD secondes de plus par caisse suivante. La première quitte le camion LEAD
+  // secondes après l'arrêt, et chacune met HOP secondes à voler jusqu'au tas du client.
+  const DWELL = 1.5;
+  const UNLOAD = 0.09;
+  const LEAD = 0.3;
+  const HOP = 0.8;
+  const PILE_GAP = 0.06; // écart entre deux caisses d'un tas, en mètres
   const GAP = 1.5; // écart entre deux départs du dépôt à l'écran, en secondes
-  const RISE = 1; // temps que met l'aiguille d'un client livré à s'élever, en secondes
   // La ligne de conduite d'un camion (voir driveLine) : elle se calcule par pas de STEP mètres, en
   // visant la voie AHEAD mètres plus loin, sans tourner plus court que le rayon TURNING, en mètres.
   const STEP = 0.5;
@@ -57,7 +64,9 @@
   const TRUCK_PIXELS = 26;
   const TRUCK_SCALE = 2;
   const GHOST = 0.3; // opacité de la silhouette d'un camion vu de près, là où un bâtiment le cache
-  const NEEDLES = [5.5, 1.6]; // rayon de l'aiguille d'un client, en mètres : vue de loin, puis vue de près
+  // Les caisses posées chez un client sont agrandies comme les camions, et un peu plus de loin, pour
+  // que les tas se voient sur la vue d'ensemble : une caisse y mesure PILE_PIXELS pixels de long.
+  const PILE_PIXELS = 7;
   // Les façades des bâtiments (voir createFacades) : la hauteur d'un étage et la largeur d'une
   // travée, en mètres, et la longueur de mur que couvre un pixel quand les fenêtres commencent à
   // s'effacer. Plus loin encore, le mur redevient uni.
@@ -70,7 +79,6 @@
   // pixel, en mètres ; de plus loin, ils ne sont pas dessinés.
   const TREE_KINDS = ["broadleaf", "conifer"];
   const TREE_GRAIN = [1.8, 0.9];
-  const NEEDLE_LAYERS = ["spikes", "spikes-near"]; // les calques de ces deux aiguilles
   const LANE = 0.35; // décalage d'un camion vers la droite de sa route, en largeurs de camion
   const LIGHT = [-0.353, -0.504, 0.788]; // direction de la lumière (est, nord, haut) : celle de la carte
   const HOLD = 6000; // durée pendant laquelle la solution complète reste affichée, en ms
@@ -134,7 +142,7 @@
       const stream = response.body.pipeThrough(new DecompressionStream("deflate-raw"));
       return new Response(stream).arrayBuffer();
     };
-    const [scene, packed, truck, trees] = await Promise.all([
+    const [scene, packed, truck, trees, depot] = await Promise.all([
       fetch(assets.scene).then((response) => {
         if (!response.ok) throw new Error(`lorient.json : ${response.status}`);
         return response.json();
@@ -142,12 +150,14 @@
       inflated(assets.geometry, "lorient.bin"),
       inflated(assets.truck, "truck.bin"),
       inflated(assets.trees, "trees.bin"),
+      inflated(assets.depot, "depot.bin"),
     ]);
     return {
       scene,
       layers: unpack(new Uint8Array(packed), scene),
       truck: unpackTruck(truck),
       trees: unpackModels(trees),
+      depot: unpackModels(depot),
     };
   }
 
@@ -202,7 +212,11 @@
   /* Lit le format écrit par export() dans tools/build_truck.py : des triangles dont chaque sommet
      porte sa position et sa normale, le numéro de sa matière et celui de sa caisse (0 hors des
      caisses). Le tableau renvoyé est celui que lit la carte graphique : STRIDE nombres par sommet,
-     en mètres, l'avant du camion vers +X et le haut vers +Z. */
+     en mètres, l'avant du camion vers +X et le haut vers +Z.
+
+     Une caisse déchargée se dessine seule : `crate` en donne les sommets (position et normale,
+     comptées depuis l'origine de la caisse) et les dimensions, d'après la première caisse du camion.
+     `anchors` donne l'origine de chaque caisse sur le camion, `tones` le numéro de sa matière. */
   function unpackTruck(buffer) {
     const bytes = new Uint8Array(buffer);
     const view = new DataView(buffer);
@@ -211,6 +225,7 @@
     const quantum = view.getFloat32(8, true);
     const materials = new Array(bytes[12]);
     const anchors = new Array(bytes[13]);
+    const tones = new Array(bytes[13]).fill(0);
     let position = 14;
     for (let index = 0; index < materials.length; index += 1) {
       const end = position + 1 + bytes[position];
@@ -232,31 +247,50 @@
       const normal = [0, 1, 2].map((axis) => view.getInt8(position + axis) / 127);
       const crate = bytes[position + 4];
       vertices.set([...corner, ...normal, bytes[position + 3]], at);
-      if (crate) vertices.set([...anchors[crate - 1], crate], at + 7);
+      if (crate) {
+        vertices.set([...anchors[crate - 1], crate], at + 7);
+        tones[crate - 1] = bytes[position + 3];
+      }
       position += 6;
       for (const axis of [0, 1]) {
         low[axis] = Math.min(low[axis], corner[axis]);
         high[axis] = Math.max(high[axis], corner[axis]);
       }
     }
+    const lone = [];
+    const size = [0, 0, 0];
+    for (let at = 0; at < vertices.length; at += STRIDE) {
+      if (vertices[at + 10] !== 1) continue;
+      for (const axis of [0, 1, 2]) {
+        const value = vertices[at + axis] - anchors[0][axis];
+        lone.push(value);
+        // L'origine d'une caisse est le centre de sa base.
+        size[axis] = Math.max(size[axis], axis < 2 ? 2 * Math.abs(value) : value);
+      }
+      lone.push(vertices[at + 3], vertices[at + 4], vertices[at + 5]);
+    }
     return {
       vertices,
       count,
       materials,
       crates: anchors.length,
+      anchors,
+      tones,
+      crate: { vertices: new Float32Array(lone), count: lone.length / 6, size },
       length: high[0] - low[0],
       width: high[1] - low[1],
       centre: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2],
     };
   }
 
-  /* Lit le format écrit par export() dans tools/build_trees.py : plusieurs modèles faits de
-     triangles, dont chaque sommet porte sa position, sa normale et le numéro de sa matière. Chaque
-     modèle reçoit le tableau que lit la carte graphique : sept nombres par sommet, en mètres. */
+  /* Lit le format écrit par export() dans tools/build_trees.py et tools/build_depot.py : un ou
+     plusieurs modèles faits de triangles, dont chaque sommet porte sa position, sa normale et le
+     numéro de sa matière. Chaque modèle reçoit le tableau que lit la carte graphique : sept nombres
+     par sommet, en mètres. */
   function unpackModels(buffer) {
     const bytes = new Uint8Array(buffer);
     const view = new DataView(buffer);
-    if (String.fromCharCode(...bytes.subarray(0, 4)) !== "MDL1") throw new Error("trees.bin : format inconnu");
+    if (String.fromCharCode(...bytes.subarray(0, 4)) !== "MDL1") throw new Error("modèle : format inconnu");
     const quantum = view.getFloat32(4, true);
     let position = 10;
     const text = () => {
@@ -315,20 +349,14 @@
     return [lon + east / scene.unit / scene.scale[0], lat + north / scene.unit / scene.scale[1]];
   }
 
-  /* L'identifiant de l'aiguille d'un client : la large (`slim` vaut 0) ou la fine (1). */
-  const needleId = (scene, node, slim) => slim * scene.nodes.length + node + 1;
-
-  /* Un polygone régulier autour d'un point, de rayon donné en mètres (une étoile si `inner` est fourni). */
-  function ring(scene, centre, radius, sides, inner) {
-    const points = [];
-    const count = inner ? sides * 2 : sides;
-    for (let index = 0; index < count; index += 1) {
-      const r = inner && index % 2 ? inner : radius;
-      const angle = Math.PI / 2 + (index * 2 * Math.PI) / count;
-      points.push(offset(scene, centre, r * Math.cos(angle), r * Math.sin(angle)));
-    }
-    points.push(points[0]);
-    return [points];
+  /* Le contour du terrain du dépôt : un rectangle autour de son centre, la rue devant lui. */
+  function lotRing(scene) {
+    const { at, heading, lot } = scene.site;
+    const [cos, sin] = [Math.cos(radians(heading)), Math.sin(radians(heading))];
+    return [[1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1]].map(([front, left]) => {
+      const [x, y] = [(front * lot[0]) / 2, (left * lot[1]) / 2];
+      return offset(scene, at, x * cos - y * sin, x * sin + y * cos);
+    });
   }
 
   /* Une tournée : sa ligne complète, la distance cumulée, en mètres, à chacun de ses points, et ses
@@ -456,15 +484,64 @@
     return line;
   }
 
+  /* Un tirage entre 0 et 1, toujours le même pour un même nombre. */
+  const chance = (seed) => {
+    const value = Math.sin(seed * 12.9898) * 43758.5453;
+    return value - Math.floor(value);
+  };
+
+  /* Les places des caisses d'un tas de `count` caisses, dans l'ordre où elles arrivent : des couches
+     carrées, d'autant plus larges que le tas est gros, la dernière centrée sur les autres. Chaque
+     place est donnée en mètres depuis le pied du tas, pour des caisses de dimensions `size`. */
+  function pileSlots(count, size) {
+    const side = Math.ceil(Math.cbrt(count) - 1e-9);
+    const slots = [];
+    for (let first = 0; first < count; first += side * side) {
+      const layer = Math.min(side * side, count - first); // caisses de cette couche
+      const across = Math.ceil(Math.sqrt(layer) - 1e-9);
+      const rows = Math.ceil(layer / across);
+      for (let index = 0; index < layer; index += 1) {
+        const row = Math.floor(index / across);
+        const inRow = Math.min(across, layer - row * across);
+        slots.push([
+          ((index % across) - (inRow - 1) / 2) * (size[0] + PILE_GAP),
+          (row - (rows - 1) / 2) * (size[1] + PILE_GAP),
+          (first / (side * side)) * size[2],
+        ]);
+      }
+    }
+    return slots;
+  }
+
   /* Le programme d'un camion le long de sa ligne de conduite, en secondes d'animation depuis son
      départ. Il roule à la limite de vitesse de chaque rue, moins vite dans les virages serrés, en
      accélérant et en freinant à l'avance, et s'immobilise le temps de chaque livraison. Le programme
      donne l'heure de passage et la vitesse en chaque point de la ligne ; entre deux points,
-     l'accélération est constante. Le chargement est compté en caisses : `model.crates` pour un
-     camion plein. */
+     l'accélération est constante.
+
+     Le chargement est compté en caisses : `model.crates` pour un camion plein. Elles sont réparties
+     entre les clients de la tournée (`stop.crates`), et `route.parcels` les décrit une à une. */
   function planRoute(scene, route, model) {
     const line = driveLine(scene, route, LANE * model.width * TRUCK_SCALE);
     const count = line.x.length;
+    // Le chargement du camion, à proportion de la demande de la tournée, est réparti entre ses
+    // clients. Chacun reçoit au moins une caisse ; les autres vont une à une au client le plus en
+    // retard sur sa part, qui est proportionnelle à sa demande.
+    const demands = route.stops.map((stop) => scene.nodes[stop.node][2]);
+    const demand = demands.reduce((sum, value) => sum + value, 0) || 1;
+    const load = Math.max(demands.length, Math.min(model.crates, Math.round((model.crates * demand) / scene.capacity)));
+    const shares = demands.map(() => 1);
+    const late = (index) => (demands[index] * load) / demand - shares[index];
+    for (let left = load - shares.length; left > 0; left -= 1) {
+      let next = 0;
+      for (let index = 1; index < shares.length; index += 1) if (late(index) > late(next)) next = index;
+      shares[next] += 1;
+    }
+    route.stops.forEach((stop, index) => {
+      stop.crates = shares[index];
+      stop.dwell = DWELL + (shares[index] - 1) * UNLOAD; // durée de la livraison
+    });
+    const waits = new Map(route.stops.map((stop) => [stop.sample, stop.dwell]));
     const acceleration = ACCEL * PACE * PACE; // en mètres par seconde d'animation, par seconde d'animation
     // La vitesse permise en chaque point : la limite de la rue et celle du virage, dont la courbure
     // est moyennée sur quelques mètres.
@@ -492,16 +569,42 @@
       const length = line.along[index + 1] - line.along[index];
       const pace = speed[index] + speed[index + 1];
       let duration = pace ? (2 * length) / pace : 2 * Math.sqrt(length / acceleration);
-      if (line.dwell[index]) duration = DWELL;
+      if (line.dwell[index]) duration = waits.get(index);
       time[index + 1] = time[index] + duration;
     }
-    const perUnit = model.crates / scene.capacity; // caisses par unité de demande
+    // Chaque caisse : sa tournée, son client, sa matière, l'heure où elle quitte le camion, d'où elle part (le
+    // camion à l'arrêt, son cap, et l'origine de la caisse sur le camion) et où elle se pose (le
+    // pied du tas, sa place dans le tas et son orientation). Le camion se vide par ses caisses de
+    // plus grand numéro. Le tas est tourné comme le camion à l'arrêt, chaque caisse un peu de travers.
+    const perDegree = [scene.scale[0] * scene.unit, scene.scale[1] * scene.unit]; // mètres par degré
+    const parcels = [];
+    let aboard = load;
     for (const stop of route.stops) {
       stop.time = time[stop.sample]; // l'heure d'arrivée chez le client
-      stop.unload = scene.nodes[stop.node][2] * perUnit;
+      const node = scene.nodes[stop.node];
+      const pile = node[6] || [node[0], node[1], 0]; // une scène plus ancienne ne dit pas où va le tas
+      const heading = line.heading[stop.sample];
+      const [cos, sin] = [Math.cos(heading), Math.sin(heading)];
+      pileSlots(stop.crates, model.crate.size).forEach(([x, y, z], rank) => {
+        const number = Math.min(aboard - rank, model.crates); // numéro de la caisse sur le camion
+        const seed = stop.node * 64 + rank;
+        const [dx, dy] = [x + 0.08 * (chance(seed) - 0.5), y + 0.08 * (chance(seed + 0.5) - 0.5)];
+        parcels.push({
+          route: route.index,
+          node: stop.node,
+          tone: model.tones[number - 1] || 0,
+          launch: stop.time + LEAD + rank * UNLOAD,
+          from: [line.x[stop.sample], line.y[stop.sample]],
+          heading,
+          anchor: model.anchors[number - 1] || [0, 0, 0],
+          spot: [(pile[0] - scene.centre[0]) * perDegree[0], (pile[1] - scene.centre[1]) * perDegree[1], pile[2]],
+          slot: [dx * cos - dy * sin, dx * sin + dy * cos, z],
+          turn: heading + 0.3 * (chance(seed + 0.25) - 0.5),
+        });
+      });
+      aboard -= stop.crates;
     }
-    Object.assign(route, { line, speed, time, duration: time[count - 1] });
-    route.load = route.stops.reduce((sum, stop) => sum + stop.unload, 0);
+    Object.assign(route, { line, speed, time, duration: time[count - 1], load, parcels });
   }
 
   /* Où en est un camion `time` secondes après son départ : sa position, son cap, la distance
@@ -537,7 +640,7 @@
       ],
       heading: at(line.heading),
       distance: at(line.ref),
-      load: route.stops.reduce((load, stop) => load - stop.unload * smooth((time - stop.time) / DWELL), route.load),
+      load: route.parcels.reduce((load, parcel) => load - (parcel.launch <= time ? 1 : 0), route.load),
       waiting: Boolean(line.dwell[low]) && time > 0 && time < route.duration,
     };
   }
@@ -619,6 +722,10 @@
       low: color("--map-building-low"),
       high: color("--map-building-high"),
       depot: color("--map-depot"),
+      wall: color("--map-depot-wall"),
+      roof: color("--map-depot-roof"),
+      yard: color("--map-depot-yard"),
+      crate: color("--map-depot-crate"),
       vehicle: color("--map-vehicle"),
       chassis: color("--map-vehicle-dark"),
       glass: color("--map-vehicle-glass"),
@@ -633,10 +740,12 @@
     };
   }
 
+  /* Le mélange de deux couleurs données par leurs composantes : `t` vaut 0 pour la première. */
+  const blend = (a, b, t) => a.map((channel, index) => mix(channel, b[index], t));
+
   /* Les couleurs des matières du camion d'une tournée, dans l'ordre du fichier : rouge, vert, bleu
      entre 0 et 1, puis la part de la couleur qui ne dépend pas de l'éclairage (les feux brillent). */
   function truckColors(colors, tone, materials) {
-    const blend = (a, b, t) => a.map((channel, index) => mix(channel, b[index], t));
     const route = channels(tone);
     const trim = channels(colors.vehicle);
     const chassis = channels(colors.chassis);
@@ -654,6 +763,31 @@
     return new Float32Array(materials.flatMap((name) => by[name] || by.trim));
   }
 
+  /* Les couleurs des matières du dépôt, données comme celles d'un camion. Les étoiles, l'intérieur
+     de la halle et le marquage au sol ne dépendent pas de l'éclairage ; la nuit, les vitres et les
+     lampes sont allumées. */
+  function depotColors(colors, materials) {
+    const trim = channels(colors.vehicle);
+    const chassis = channels(colors.chassis);
+    const crate = channels(colors.crate);
+    const by = {
+      wall: [...channels(colors.wall), 0], // bardage et murs
+      roof: [...channels(colors.roof), 0],
+      accent: [...channels(colors.depot), 0], // bandeaux, auvents, chariot
+      star: [...channels(colors.depot), 1],
+      dark: [...chassis, 0], // soubassements, cadres, mâts, pneus
+      door: [...blend(trim, chassis, colors.dark ? 0.6 : 0.3), 0], // rideaux des quais
+      inside: [...blend(chassis, [0, 0, 0], 0.4), 1],
+      window: colors.dark ? [...channels(colors.lamp), 1] : [...channels(colors.glass), 0],
+      light: colors.dark ? [...channels(colors.headlight), 1] : [...trim, 0],
+      mark: [...blend(channels(colors.yard), trim, colors.dark ? 0.4 : 1), 1],
+      metal: [...blend(trim, chassis, colors.dark ? 0.55 : 0.2), 0], // remorque, climatiseurs, muret
+      crate: [...crate, 0],
+      crate2: [...blend(crate, [1, 1, 1], 0.3), 0],
+    };
+    return new Float32Array(materials.flatMap((name) => by[name] || by.wall));
+  }
+
   const byRoute = (colors) => [
     "match",
     ["%", ["get", "r"], ROUTE_COLORS],
@@ -663,21 +797,21 @@
 
   const byHeight = (colors) => ["interpolate", ["linear"], ["get", "h"], 3, colors.low, 40, colors.high];
 
-  /* L'étoile du dépôt, pour la vue d'ensemble où son volume est trop petit pour se voir. */
+  /* L'étoile du dépôt, pour la vue d'ensemble où son modèle est trop petit pour se voir. */
   function starImage(fill, outline) {
-    const size = 48;
+    const size = 64;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     const context = canvas.getContext("2d");
     context.beginPath();
     for (let index = 0; index < 10; index += 1) {
-      const radius = index % 2 ? 8.5 : 20;
+      const radius = index % 2 ? 11.5 : 27;
       const angle = -Math.PI / 2 + (index * Math.PI) / 5;
       context.lineTo(size / 2 + radius * Math.cos(angle), size / 2 + radius * Math.sin(angle));
     }
     context.closePath();
     context.lineJoin = "round";
-    context.lineWidth = 3;
+    context.lineWidth = 4;
     context.strokeStyle = outline;
     context.stroke();
     context.fillStyle = fill;
@@ -871,7 +1005,7 @@
   /* Le camion est dessiné par un calque de la carte écrit pour WebGL. Chaque sommet reçoit la couleur
      de sa matière, éclairée du même côté que les bâtiments. Les sommets d'une caisse se replient sur
      son origine quand le chargement `uLoad`, compté en caisses, passe sous son numéro : la caisse
-     entamée s'abaisse, puis disparaît. */
+     disparaît du camion, à l'instant où elle est dessinée en vol (voir BOX_VERTEX). */
   const TRUCK_VERTEX = `
     attribute vec3 aPosition;
     attribute vec3 aNormal;
@@ -905,6 +1039,26 @@
     varying vec3 vColor;
     void main() {
       gl_FragColor = vec4(vColor * uAlpha, uAlpha);
+    }`;
+  /* Une caisse déchargée, en vol ou posée chez un client : la même caisse dessinée autant de fois
+     qu'il y en a, chacune à sa place, avec son orientation et la couleur de sa tournée. */
+  const BOX_VERTEX = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute vec4 aBox; // où est la caisse, en mètres autour du centre de la scène, puis son agrandissement
+    attribute vec2 aTurn; // cosinus et sinus de son orientation, comptée depuis l'est
+    attribute vec3 aTone; // sa couleur
+    uniform mat4 uMatrix;
+    uniform vec3 uLight;
+    varying vec3 vColor;
+    vec3 turned(vec3 value) {
+      return vec3(value.x * aTurn.x - value.y * aTurn.y, value.x * aTurn.y + value.y * aTurn.x, value.z);
+    }
+    void main() {
+      gl_Position = uMatrix * vec4(aBox.xyz + turned(aPosition) * aBox.w, 1.0);
+      vec3 normal = turned(aNormal);
+      float lit = 0.6 + 0.4 * max(dot(normal, uLight), 0.0) + 0.06 * normal.z;
+      vColor = aTone * lit;
     }`;
   /* L'ombre au sol : une tache sombre qui s'estompe vers ses bords, sous le camion. */
   const SHADOW_VERTEX = `
@@ -944,12 +1098,13 @@
   /* De combien les camions sont agrandis. De loin, assez pour rester lisibles : ils mesurent
      TRUCK_PIXELS pixels de long. De près, TRUCK_SCALE fois : ils tiennent alors dans leur rue et
      grossissent avec la ville. Entre les deux niveaux de zoom de TRUCK_ZOOMS, leur longueur à l'écran
-     passe de l'une à l'autre. */
-  function truckSize(scene, zoom, length) {
-    const [far, near] = TRUCK_ZOOMS;
-    const level = Math.min(zoom, near);
-    const t = Math.min(1, Math.max(0, (level - far) / (near - far)));
-    const pixels = mix(TRUCK_PIXELS, TRUCK_SCALE * length * scaleAt(scene, near), t);
+     passe de l'une à l'autre. Il en va de même d'un objet de longueur `length` qui mesure `far` pixels
+     de loin : une caisse posée chez un client. */
+  function truckSize(scene, zoom, length, far = TRUCK_PIXELS) {
+    const [low, high] = TRUCK_ZOOMS;
+    const level = Math.min(zoom, high);
+    const t = Math.min(1, Math.max(0, (level - low) / (high - low)));
+    const pixels = mix(far, TRUCK_SCALE * length * scaleAt(scene, high), t);
     return pixels / (scaleAt(scene, level) * length);
   }
 
@@ -983,20 +1138,91 @@
     return matrix;
   }
 
-  /* Le calque des camions. L'animation y dépose, à chaque image, les camions à dessiner (`fleet`) :
-     pour chacun sa tournée, le point de sa route où il se trouve, son cap, son chargement en caisses
-     et sa taille (de 0 à 1, pour son apparition). De loin, les camions sont dessinés par-dessus la
-     ville, comme des pions. De près, les bâtiments qui sont devant eux les cachent : il n'en reste
-     alors qu'une silhouette, pour ne pas les perdre de vue. */
-  function createTrucks(scene, model) {
+  /* Le calque des camions et des caisses qu'ils déchargent. L'animation y dépose, à chaque image,
+     les camions à dessiner (`fleet`) : pour chacun sa tournée, le point de sa route où il se trouve,
+     son cap, son chargement en caisses et sa taille (de 0 à 1, pour son apparition). Elle règle
+     aussi l'avancement `e` de chaque caisse de `parcels` (voir planRoute) : négatif tant qu'elle
+     est sur son camion, de 0 à 1 pendant son vol, 1 ou plus une fois posée chez le client ; et
+     `settled`, la taille des caisses posées (de 0 à 1, pour leur fondu).
+
+     De loin, camions et caisses sont dessinés par-dessus la ville, comme des pions. De près, les
+     bâtiments qui sont devant eux les cachent : il n'en reste alors qu'une silhouette, pour ne pas
+     les perdre de vue. */
+  function createTrucks(scene, model, parcels) {
     let map;
     let truck;
     let shadow;
+    let box = null; // le programme des caisses, quand la carte graphique sait répéter un dessin
+    // Les caisses sont placées en mètres autour du centre de la scène.
+    const origin = mercator(scene.centre);
+    const metre = window.maplibregl.MercatorCoordinate.fromLngLat(scene.centre).meterInMercatorCoordinateUnits();
+    const perDegree = [scene.scale[0] * scene.unit, scene.scale[1] * scene.unit]; // mètres par degré
+    const BOX = 9; // nombres par caisse : position, agrandissement, orientation, couleur
+    const boxes = new Float32Array(parcels.length * BOX);
+    /* Un point donné en mètres autour du centre de la scène (est, nord), dans le repère des caisses. */
+    const settle = (x, y) => {
+      const [mx, my] = mercator([scene.centre[0] + x / perDegree[0], scene.centre[1] + y / perDegree[1]]);
+      return [(mx - origin[0]) / metre, (origin[1] - my) / metre];
+    };
+    // Le tas de chaque client, pour savoir lequel est sous le pointeur : son pied, sa première
+    // caisse, et la boîte qui le contient avant agrandissement (demi-côté et hauteur, en mètres).
+    const piles = new Map();
+    const [long, wide, tall] = model.crate.size;
+    for (const parcel of parcels) {
+      const { node, spot, slot } = parcel;
+      if (!piles.has(node)) piles.set(node, { node, first: parcel, foot: settle(spot[0], spot[1]), half: 0, height: 0 });
+      const pile = piles.get(node);
+      pile.half = Math.max(pile.half, Math.max(Math.abs(slot[0]), Math.abs(slot[1])) + Math.hypot(long, wide) / 2);
+      pile.height = Math.max(pile.height, slot[2] + tall);
+    }
+    let seen = null; // le dernier dessin : la matrice du repère des caisses et l'agrandissement des tas
+
+    /* Écrit dans `boxes` les caisses à dessiner et renvoie leur nombre. Les camions sont agrandis
+       `size` fois, les tas `pile` fois. Une caisse en vol va de sa place sur le camion à l'arrêt
+       jusqu'à sa place dans le tas : tout droit vue du ciel, et en cloche vue de côté, en montant
+       d'abord vite pour passer le bord du toit. Agrandis, le camion et le tas s'étalent chacun
+       autour de son pied. */
+    function fill(size, pile) {
+      const lane = LANE * model.width * (size - TRUCK_SCALE);
+      let count = 0;
+      for (const parcel of parcels) {
+        if (!(parcel.e >= 0)) continue; // encore sur son camion
+        const e = Math.min(1, parcel.e);
+        const cos = Math.cos(parcel.heading);
+        const sin = Math.sin(parcel.heading);
+        const { anchor, from, spot, slot } = parcel;
+        const startX = from[0] + lane * sin + size * (anchor[0] * cos - anchor[1] * sin);
+        const startY = from[1] - lane * cos + size * (anchor[0] * sin + anchor[1] * cos);
+        const endX = spot[0] + pile * slot[0];
+        const endY = spot[1] + pile * slot[1];
+        const arc = 4 * e * (1 - e) * Math.max(1.2 * size, 0.3 * Math.hypot(endX - startX, endY - startY));
+        const x = mix(startX, endX, e);
+        const y = mix(startY, endY, e);
+        const z = mix(size * anchor[2], spot[2] + pile * slot[2], 1 - (1 - e) * (1 - e)) + arc;
+        // Elle tourne en vol, par le plus court, du cap du camion à son orientation dans le tas.
+        const swing = parcel.turn - parcel.heading;
+        const turn = parcel.heading + Math.atan2(Math.sin(swing), Math.cos(swing)) * e;
+        const tones = layer.palettes[parcel.route];
+        const at = count * BOX;
+        [boxes[at], boxes[at + 1]] = settle(x, y);
+        boxes[at + 2] = z;
+        boxes[at + 3] = mix(size, pile, e) * layer.settled;
+        boxes[at + 4] = Math.cos(turn);
+        boxes[at + 5] = Math.sin(turn);
+        boxes[at + 6] = tones[4 * parcel.tone];
+        boxes[at + 7] = tones[4 * parcel.tone + 1];
+        boxes[at + 8] = tones[4 * parcel.tone + 2];
+        count += 1;
+      }
+      return count;
+    }
+
     const layer = {
       id: "trucks",
       type: "custom",
       renderingMode: "3d",
       fleet: [],
+      settled: 1,
       materials: model.materials,
       palettes: [], // couleurs des matières, par tournée (voir truckColors)
       shade: 0.25, // opacité de l'ombre au sol
@@ -1019,15 +1245,67 @@
         shadow.buffer = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, shadow.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        // Les caisses déchargées : une même caisse, dessinée autant de fois qu'il y en a. Si la carte
+        // graphique ne sait pas répéter un dessin, les camions se vident sans elles.
+        const extension = gl.drawArraysInstanced ? null : gl.getExtension("ANGLE_instanced_arrays");
+        if (parcels.length && model.crate.count && (gl.drawArraysInstanced || extension)) {
+          box = locate(
+            compile(gl, BOX_VERTEX, TRUCK_FRAGMENT),
+            ["aPosition", "aNormal", "aBox", "aTurn", "aTone"],
+            ["uMatrix", "uLight", "uAlpha"],
+          );
+          box.extension = extension;
+          box.mesh = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, box.mesh);
+          gl.bufferData(gl.ARRAY_BUFFER, model.crate.vertices, gl.STATIC_DRAW);
+          box.buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, box.buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, boxes.byteLength, gl.DYNAMIC_DRAW);
+        }
+      },
+      /* Le client dont le tas de caisses est sous le point `point` du cadre de la carte, en pixels ;
+         -1 s'il n'y en a pas. De deux tas, c'est le plus proche de la caméra. */
+      pick(point) {
+        if (!seen) return -1;
+        const { clientWidth: width, clientHeight: height } = map.getContainer();
+        const m = seen.local;
+        let [found, nearest] = [-1, Infinity];
+        for (const pile of piles.values()) {
+          if (!(pile.first.e >= 1)) continue; // rien n'y est encore posé
+          const reach = seen.pile * pile.half;
+          const box = [Infinity, Infinity, -Infinity, -Infinity]; // le tas à l'écran : gauche, haut, droite, bas
+          let depth = Infinity;
+          for (let corner = 0; corner < 8; corner += 1) {
+            const x = pile.foot[0] + (corner & 1 ? reach : -reach);
+            const y = pile.foot[1] + (corner & 2 ? reach : -reach);
+            const z = pile.first.spot[2] + (corner & 4 ? seen.pile * pile.height : 0);
+            const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+            if (w <= 0) continue; // derrière la caméra
+            const sx = (0.5 + (0.5 * (m[0] * x + m[4] * y + m[8] * z + m[12])) / w) * width;
+            const sy = (0.5 - (0.5 * (m[1] * x + m[5] * y + m[9] * z + m[13])) / w) * height;
+            box[0] = Math.min(box[0], sx);
+            box[1] = Math.min(box[1], sy);
+            box[2] = Math.max(box[2], sx);
+            box[3] = Math.max(box[3], sy);
+            depth = Math.min(depth, w);
+          }
+          const inside = point.x >= box[0] - 3 && point.x <= box[2] + 3 && point.y >= box[1] - 3 && point.y <= box[3] + 3;
+          if (inside && depth < nearest) [found, nearest] = [pile.node, depth];
+        }
+        return found;
       },
       render(gl, args) {
-        if (!layer.fleet.length) return;
         const size = truckSize(scene, map.getZoom(), model.length);
+        const grown = truckSize(scene, map.getZoom(), model.crate.size[0], PILE_PIXELS);
+        const count = box ? fill(size, grown) : 0;
+        seen = null;
+        if (!layer.fleet.length && !count) return;
+        const projection = args.defaultProjectionData.mainMatrix;
         // La ligne de conduite passe déjà à droite de la rue, pour un camion vu de près. Agrandi,
         // le camion s'en écarte d'autant plus : deux pions qui se croisent restent côte à côte.
         const lane = LANE * model.width * (size - TRUCK_SCALE);
         const matrices = layer.fleet.map(({ at, cos, sin, grow }) =>
-          place(args.defaultProjectionData.mainMatrix, offset(scene, at, lane * sin, -lane * cos), cos, sin, size * grow),
+          place(projection, offset(scene, at, lane * sin, -lane * cos), cos, sin, size * grow),
         );
         const pointers = (program, layout) => {
           gl.useProgram(program.program);
@@ -1047,23 +1325,26 @@
         // Les ombres d'abord, posées au sol : les bâtiments qui sont devant elles les cachent.
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(false);
-        let release = pointers(shadow, [["aCorner", 2]]);
-        gl.uniform4f(shadow.uBox, model.centre[0], model.centre[1], 0.66 * model.length, 0.95 * model.width);
-        gl.uniform1f(shadow.uOpacity, layer.shade);
-        for (const matrix of matrices) {
-          gl.uniformMatrix4fv(shadow.uMatrix, false, matrix);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (matrices.length) {
+          const release = pointers(shadow, [["aCorner", 2]]);
+          gl.uniform4f(shadow.uBox, model.centre[0], model.centre[1], 0.66 * model.length, 0.95 * model.width);
+          gl.uniform1f(shadow.uOpacity, layer.shade);
+          for (const matrix of matrices) {
+            gl.uniformMatrix4fv(shadow.uMatrix, false, matrix);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          }
+          release();
         }
-        release();
 
-        release = pointers(truck, [
-          ["aPosition", 3],
-          ["aNormal", 3],
-          ["aMaterial", 1],
-          ["aCrate", 4],
-        ]);
-        gl.uniform3fv(truck.uLight, LIGHT);
         const drawFleet = (opacity) => {
+          if (!matrices.length) return;
+          const release = pointers(truck, [
+            ["aPosition", 3],
+            ["aNormal", 3],
+            ["aMaterial", 1],
+            ["aCrate", 4],
+          ]);
+          gl.uniform3fv(truck.uLight, LIGHT);
           gl.uniform1f(truck.uAlpha, opacity);
           layer.fleet.forEach(({ index, cos, sin, load }, number) => {
             gl.uniformMatrix4fv(truck.uMatrix, false, matrices[number]);
@@ -1072,10 +1353,46 @@
             gl.uniform4fv(truck.uColors, layer.palettes[index]);
             gl.drawArrays(gl.TRIANGLES, 0, model.count);
           });
+          release();
+        };
+        const local = count ? localFrame(projection, origin[0], origin[1], metre) : null;
+        if (count) {
+          seen = { local, pile: grown * layer.settled };
+          gl.bindBuffer(gl.ARRAY_BUFFER, box.buffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, boxes.subarray(0, count * BOX));
+        }
+        const drawBoxes = (opacity) => {
+          if (!count) return;
+          const each = ["aBox", "aTurn", "aTone"]; // ce qui change d'une caisse à l'autre
+          const repeat = (name, every) =>
+            box.extension
+              ? box.extension.vertexAttribDivisorANGLE(box[name], every)
+              : gl.vertexAttribDivisor(box[name], every);
+          gl.useProgram(box.program);
+          gl.uniformMatrix4fv(box.uMatrix, false, local);
+          gl.uniform3fv(box.uLight, LIGHT);
+          gl.uniform1f(box.uAlpha, opacity);
+          for (const name of ["aPosition", "aNormal", ...each]) gl.enableVertexAttribArray(box[name]);
+          gl.bindBuffer(gl.ARRAY_BUFFER, box.mesh);
+          gl.vertexAttribPointer(box.aPosition, 3, gl.FLOAT, false, 24, 0);
+          gl.vertexAttribPointer(box.aNormal, 3, gl.FLOAT, false, 24, 12);
+          gl.bindBuffer(gl.ARRAY_BUFFER, box.buffer);
+          gl.vertexAttribPointer(box.aBox, 4, gl.FLOAT, false, 4 * BOX, 0);
+          gl.vertexAttribPointer(box.aTurn, 2, gl.FLOAT, false, 4 * BOX, 16);
+          gl.vertexAttribPointer(box.aTone, 3, gl.FLOAT, false, 4 * BOX, 24);
+          for (const name of each) repeat(name, 1);
+          if (box.extension) box.extension.drawArraysInstancedANGLE(gl.TRIANGLES, 0, model.crate.count, count);
+          else gl.drawArraysInstanced(gl.TRIANGLES, 0, model.crate.count, count);
+          for (const name of each) repeat(name, 0);
+          for (const name of ["aPosition", "aNormal", ...each]) gl.disableVertexAttribArray(box[name]);
+        };
+        const drawAll = (opacity) => {
+          drawFleet(opacity);
+          drawBoxes(opacity);
         };
 
-        // Puis les camions, en deux temps. D'abord ce que la ville laisse voir d'eux ; le pochoir
-        // retient les pixels dessinés.
+        // Puis les camions et les caisses, en deux temps. D'abord ce que la ville laisse voir d'eux ;
+        // le pochoir retient les pixels dessinés.
         gl.depthMask(true);
         gl.enable(gl.STENCIL_TEST);
         gl.stencilMask(0xff);
@@ -1083,21 +1400,20 @@
         gl.clear(gl.STENCIL_BUFFER_BIT);
         gl.stencilFunc(gl.ALWAYS, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        drawFleet(1);
+        drawAll(1);
         // Ensuite ce que les bâtiments cachent, en transparence et ailleurs que sur ces pixels. La
-        // profondeur repart de zéro : les camions ne se cachent plus qu'entre eux. Elle est écrite
-        // seule d'abord, pour que chaque pixel ne reçoive qu'une fois la face la plus proche.
+        // profondeur repart de zéro : camions et caisses ne se cachent plus qu'entre eux. Elle est
+        // écrite seule d'abord, pour que chaque pixel ne reçoive qu'une fois la face la plus proche.
         gl.clear(gl.DEPTH_BUFFER_BIT);
         gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
         gl.colorMask(false, false, false, false);
-        drawFleet(1);
+        drawAll(1);
         gl.colorMask(true, true, true, true);
         gl.depthMask(false);
-        drawFleet(truckGhost(map.getZoom()));
+        drawAll(truckGhost(map.getZoom()));
         gl.depthMask(true);
         gl.disable(gl.STENCIL_TEST);
-        release();
       },
     };
     return layer;
@@ -1501,14 +1817,86 @@
     return layer;
   }
 
+  /* ── Dépôt ─────────────────────────────────────────────────────────────── */
+
+  /* Le dépôt est un modèle : chaque sommet reçoit la couleur de sa matière, éclairée comme celles
+     des camions, et un peu assombrie au ras du sol. */
+  const DEPOT_VERTEX = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute float aMaterial;
+    uniform mat4 uMatrix;
+    uniform vec2 uHeading; // cosinus et sinus de l'orientation du modèle, comptée depuis l'est
+    uniform vec3 uLight;
+    uniform vec4 uColors[MATERIALS];
+    varying vec3 vColor;
+    void main() {
+      gl_Position = uMatrix * vec4(aPosition, 1.0);
+      vec3 normal = vec3(
+        aNormal.x * uHeading.x - aNormal.y * uHeading.y,
+        aNormal.x * uHeading.y + aNormal.y * uHeading.x,
+        aNormal.z);
+      vec4 color = uColors[int(aMaterial + 0.5)];
+      float lit = 0.6 + 0.4 * max(dot(normal, uLight), 0.0) + 0.06 * normal.z;
+      lit *= 0.86 + 0.14 * smoothstep(0.0, 2.0, aPosition.z);
+      vColor = color.rgb * mix(lit, 1.0, color.a);
+    }`;
+
+  /* Le calque du dépôt : son modèle (voir tools/build_depot.py), posé au milieu du terrain que la
+     scène lui réserve, tourné vers la rue et agrandi comme les camions vus de près, pour qu'ils
+     tiennent devant ses quais. `colors` reçoit les couleurs des matières (voir applyTheme). */
+  function createDepot(scene, kit) {
+    const model = kit.models[0];
+    const cos = Math.cos(radians(scene.site.heading));
+    const sin = Math.sin(radians(scene.site.heading));
+    let draw = null;
+    const layer = {
+      id: "depot",
+      type: "custom",
+      renderingMode: "3d",
+      materials: kit.materials,
+      colors: new Float32Array(4 * kit.materials.length),
+      onAdd(map, gl) {
+        const program = compile(gl, DEPOT_VERTEX.replace("MATERIALS", kit.materials.length), TREE_FRAGMENT);
+        const names = ["aPosition", "aNormal", "aMaterial"];
+        const at = Object.fromEntries(names.map((name) => [name, gl.getAttribLocation(program, name)]));
+        const uniforms = Object.fromEntries(
+          ["uMatrix", "uHeading", "uLight", "uColors"].map((name) => [name, gl.getUniformLocation(program, name)]),
+        );
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, model.vertices, gl.STATIC_DRAW);
+        draw = (projection) => {
+          gl.useProgram(program);
+          gl.uniformMatrix4fv(uniforms.uMatrix, false, place(projection, scene.site.at, cos, sin, TRUCK_SCALE));
+          gl.uniform2f(uniforms.uHeading, cos, sin);
+          gl.uniform3fv(uniforms.uLight, LIGHT);
+          gl.uniform4fv(uniforms.uColors, layer.colors);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          for (const name of names) gl.enableVertexAttribArray(at[name]);
+          gl.vertexAttribPointer(at.aPosition, 3, gl.FLOAT, false, 28, 0);
+          gl.vertexAttribPointer(at.aNormal, 3, gl.FLOAT, false, 28, 12);
+          gl.vertexAttribPointer(at.aMaterial, 1, gl.FLOAT, false, 28, 24);
+          gl.drawArrays(gl.TRIANGLES, 0, model.count);
+          for (const name of names) gl.disableVertexAttribArray(at[name]);
+        };
+      },
+      render(gl, args) {
+        if (!draw) return;
+        gl.disable(gl.BLEND);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+        draw(args.defaultProjectionData.mainMatrix);
+      },
+    };
+    return layer;
+  }
+
   /* ── Carte ─────────────────────────────────────────────────────────────── */
 
   function createMap(container, scene, layers, routes) {
     const maplibregl = window.maplibregl;
     const colors = palette();
-    const maxDemand = Math.max(...scene.nodes.map((node) => node[2]));
-    // La hauteur d'une aiguille, en mètres, croît avec la demande du client.
-    const spike = (demand) => 20 + 110 * Math.sqrt(demand / maxDemand);
 
     const sources = {
       water: polygons(layers.water),
@@ -1518,18 +1906,6 @@
       rails: lines(layers.rails),
       roads: lines(layers.roads, (feature) => ({ c: feature.attr })),
       buildings: polygons(layers.buildings, (feature) => ({ h: feature.attr / 2 })),
-      // Chaque client a deux aiguilles de même hauteur : une large, qui se voit de loin, et une fine
-      // pour la vue rapprochée, où la large serait une tour.
-      spikes: collection(
-        scene.nodes.flatMap((node, index) =>
-          NEEDLES.map((radius, slim) => ({
-            type: "Feature",
-            id: needleId(scene, index, slim), // l'animation règle la hauteur de l'aiguille par cet identifiant
-            properties: { r: node[3], h: spike(node[2]), n: index, slim },
-            geometry: { type: "Polygon", coordinates: ring(scene, node, radius, 6) },
-          })),
-        ),
-      ),
       customers: collection(
         scene.nodes.map((node, index) => ({
           type: "Feature",
@@ -1537,13 +1913,10 @@
           geometry: { type: "Point", coordinates: [node[0], node[1]] },
         })),
       ),
-      depot: collection([
-        {
-          type: "Feature",
-          properties: {},
-          geometry: { type: "Polygon", coordinates: ring(scene, scene.depot, 24, 5, 10) },
-        },
-      ]),
+      // Le terrain du dépôt : la cour où se pose son modèle. Une scène plus ancienne n'en a pas.
+      depot: collection(
+        scene.site ? [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [lotRing(scene)] } }] : [],
+      ),
       depot_point: collection([
         { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: scene.depot } },
       ]),
@@ -1594,6 +1967,7 @@
             ],
           },
         },
+        { id: "depot-yard", type: "fill", source: "depot", paint: { "fill-color": colors.yard } },
       ],
     };
     // Chaque tournée a sa source et ses calques : son dégradé avance avec son véhicule.
@@ -1652,46 +2026,18 @@
           "fill-extrusion-opacity": 0.88,
         },
       },
-      // Les aiguilles larges s'effacent quand la caméra s'approche, puis les fines apparaissent :
-      // l'une après l'autre, pour ne jamais se voir à travers l'autre.
-      ...NEEDLE_LAYERS.map((id, slim) => ({
-        id,
-        type: "fill-extrusion",
-        source: "spikes",
-        filter: ["==", ["get", "slim"], slim],
-        paint: {
-          // `k` : la part de l'aiguille déjà élevée, que l'animation règle pour chaque client.
-          "fill-extrusion-height": ["*", ["get", "h"], ["number", ["feature-state", "k"], 1]],
-          "fill-extrusion-color": byRoute(colors.routes),
-          "fill-extrusion-vertical-gradient": false,
-          "fill-extrusion-opacity": [
-            "interpolate",
-            ["linear"],
-            ["zoom"],
-            TRUCK_ZOOMS[1] - 1.5 + 0.8 * slim,
-            1 - slim,
-            TRUCK_ZOOMS[1] - 0.8 + 0.8 * slim,
-            slim,
-          ],
-        },
-      })),
-      {
-        id: "depot",
-        type: "fill-extrusion",
-        source: "depot",
-        paint: { "fill-extrusion-height": 42, "fill-extrusion-color": colors.depot },
-      },
+      // L'étoile du dépôt le désigne de loin ; de près, son modèle prend le relais (voir createDepot).
       {
         id: "depot-star",
         type: "symbol",
         source: "depot_point",
         layout: {
           "icon-image": "depot-star",
-          "icon-size": 0.5,
+          "icon-size": 0.85,
           "icon-allow-overlap": true,
           "icon-ignore-placement": true,
         },
-        paint: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 13.4, 1, 14.2, 0] },
+        paint: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 14.6, 1, 15.4, 0] },
       },
     );
 
@@ -1738,8 +2084,9 @@
     return map;
   }
 
-  function applyTheme(map, routes, trucks, facades, trees) {
+  function applyTheme(map, routes, trucks, facades, trees, depot) {
     const colors = palette();
+    if (depot) depot.colors = depotColors(colors, depot.materials);
     // Les matières des arbres portent le nom de leur couleur dans la palette : trunk, leaf, leaf2.
     if (trees) trees.colors = new Float32Array(trees.materials.flatMap((name) => [...channels(colors[name]), 1]));
     if (facades) {
@@ -1766,8 +2113,7 @@
     map.setPaintProperty("buildings", "fill-extrusion-color", byHeight(colors));
     map.setPaintProperty("customers", "circle-color", routeColor);
     map.setPaintProperty("customers", "circle-stroke-color", colors.land);
-    for (const id of NEEDLE_LAYERS) map.setPaintProperty(id, "fill-extrusion-color", routeColor);
-    map.setPaintProperty("depot", "fill-extrusion-color", colors.depot);
+    map.setPaintProperty("depot-yard", "fill-color", colors.yard);
     map.setLight({
       anchor: "map",
       position: [1.3, 215, 38],
@@ -1803,35 +2149,46 @@
     return ["interpolate", ["linear"], ["line-progress"], ...stops];
   }
 
-  function start(map, scene, routes, model, buildings, greenery) {
+  function start(map, scene, routes, model, buildings, greenery, yard) {
     const canvas = map.getCanvas();
     const container = map.getContainer();
-    // Sans le calque des camions (programme refusé par la carte graphique), l'animation se joue sans eux.
-    let trucks = createTrucks(scene, model);
+    routes.forEach((route) => planRoute(scene, route, model));
+    // Sans le calque des camions (programme refusé par la carte graphique), l'animation se joue sans
+    // eux, ni les caisses qu'ils livrent.
+    let trucks = createTrucks(scene, model, routes.flatMap((route) => route.parcels));
     try {
       map.addLayer(trucks);
     } catch (error) {
       console.warn("Camions indisponibles.", error);
       trucks = null;
     }
-    // Les façades se dessinent juste après les bâtiments, avant les aiguilles. Sans elles, les
+    // Les façades se dessinent juste après les bâtiments, avant l'étoile du dépôt. Sans elles, les
     // bâtiments restent des blocs unis.
     let facades = createFacades(scene, buildings);
     try {
-      map.addLayer(facades, NEEDLE_LAYERS[0]);
+      map.addLayer(facades, "depot-star");
     } catch (error) {
       console.warn("Façades indisponibles.", error);
       facades = null;
     }
-    // Les arbres, eux aussi avant les aiguilles. Une scène plus ancienne n'en a pas.
+    // Les arbres, eux aussi avant l'étoile du dépôt. Une scène plus ancienne n'en a pas.
     let trees = greenery.points ? createTrees(scene, greenery, greenery.points) : null;
     try {
-      if (trees) map.addLayer(trees, NEEDLE_LAYERS[0]);
+      if (trees) map.addLayer(trees, "depot-star");
     } catch (error) {
       console.warn("Arbres indisponibles.", error);
       trees = null;
     }
-    routes.forEach((route) => planRoute(scene, route, model));
+    // Le dépôt, sur son terrain. Sans lui (scène plus ancienne, programme refusé par la carte
+    // graphique), son étoile reste affichée de près comme de loin.
+    let depot = scene.site && yard.models.length ? createDepot(scene, yard) : null;
+    try {
+      if (depot) map.addLayer(depot, "depot-star");
+    } catch (error) {
+      console.warn("Dépôt indisponible.", error);
+      depot = null;
+    }
+    if (!depot) map.setPaintProperty("depot-star", "icon-opacity", 1);
     // La caméra ouvre chaque tour d'animation sur un camion différent : d'abord celui qui atteint son
     // premier client le plus tôt, pour qu'une livraison se voie sans attendre.
     const tours = [...routes].sort((a, b) => a.stops[0].time - b.stops[0].time);
@@ -1850,7 +2207,10 @@
         route.departure = rank * GAP;
       });
       const at = (route, time) => HOLD + (route.departure + time) * 1000; // instant du cycle, en ms
-      const emptied = (route) => at(route, route.stops[route.stops.length - 1].time + DWELL);
+      const emptied = (route) => {
+        const last = route.stops[route.stops.length - 1];
+        return at(route, last.time + last.dwell);
+      };
       const visits = new Map(routes.map((route) => [route, 0])); // combien de fois chaque camion a été suivi
       const follows = [];
       let from = HOLD - DIVE * 0.3;
@@ -1870,7 +2230,7 @@
         const score = (route) => 1e6 * Math.min(left(route, up), 1) - 1e3 * visits.get(route) + left(route, up);
         const next = follows.length ? pool.reduce((best, route) => (score(route) > score(best) ? route : best)) : first;
         // Elle ne quitte pas un camion pendant une livraison, ni juste avant : elle la regarde finir.
-        const ends = next.stops.map((stop) => at(next, stop.time + DWELL));
+        const ends = next.stops.map((stop) => at(next, stop.time + stop.dwell));
         const due = ends.find((end) => end > up - 1000 && end < up + LINGER);
         const until = Math.min(due ? due + 1000 : up, Math.max(down, emptied(next)));
         follows.push({ route: next, from, until });
@@ -1883,7 +2243,7 @@
     }
 
     let plan = stage(0);
-    let colors = applyTheme(map, routes, trucks, facades, trees);
+    let colors = applyTheme(map, routes, trucks, facades, trees, depot);
     let view = views(scene, ...layout());
     let drag = null;
     let aside = { left: 0, top: 0 }; // place que la présentation occupe devant la carte, en pixels
@@ -1900,7 +2260,6 @@
       blend: null, // retour progressif de la caméra vers son programme
       drawn: null,
       vehicles: 0,
-      needles: [], // part déjà élevée de l'aiguille de chaque client, de 0 à 1
     };
 
     /* Le camion que la caméra suit, ou le dernier vers lequel elle est descendue. */
@@ -1968,16 +2327,6 @@
       map.jumpTo(target);
     }
 
-    /* Règle la hauteur de l'aiguille d'un client : `k` va de 0 (pas encore livré) à 1. */
-    function raise(node, k) {
-      const value = Math.round(k * 50) / 50;
-      if (state.needles[node] === value) return;
-      state.needles[node] = value;
-      for (const slim of [0, 1]) {
-        map.setFeatureState({ source: "spikes", id: needleId(scene, node, slim) }, { k: value });
-      }
-    }
-
     function draw() {
       const travelling = state.clock > HOLD;
       const elapsed = (state.clock - HOLD) / 1000;
@@ -1996,8 +2345,9 @@
             : gradient(value, colors.land, 1, fading);
           map.setPaintProperty(`route-${route.index}`, "line-gradient", paint);
         }
-        // Les aiguilles s'effacent avec la solution, puis chacune s'élève quand son client est livré.
-        for (const stop of route.stops) raise(stop.node, smooth(travelling ? (time - stop.time) / RISE : fading));
+        // Tant que la solution est affichée, toutes les caisses sont chez leur client. Ensuite,
+        // chacune quitte son camion à son heure et vole jusqu'au tas.
+        for (const parcel of route.parcels) parcel.e = travelling ? (time - parcel.launch) / HOP : 1;
         if (trucks && travelling && time > 0 && time < route.duration) {
           fleet.push({
             index: route.index,
@@ -2011,8 +2361,11 @@
       }
       state.drawn = colors;
       if (trucks) {
+        // Les caisses posées s'effacent avec la solution, avant que les camions repartent.
+        const settled = travelling ? 1 : smooth(fading);
+        if (fleet.length || state.vehicles || settled !== trucks.settled) map.triggerRepaint();
         trucks.fleet = fleet;
-        if (fleet.length || state.vehicles) map.triggerRepaint();
+        trucks.settled = settled;
       }
       state.vehicles = fleet.length;
     }
@@ -2145,9 +2498,10 @@
     tip.className = "scene-tip";
     tip.hidden = true;
     frame.appendChild(tip);
-    const describe = (feature) => {
-      if (feature.layer.id.startsWith("depot")) return [labels.depot, ""];
-      const node = scene.nodes[feature.properties.n];
+    /* Le titre et le détail de l'infobulle du client de rang `index`, ou du dépôt (-1). */
+    const describe = (index) => {
+      if (index < 0) return [labels.depot, ""];
+      const node = scene.nodes[index];
       const category = labels.categories[node[4]] || "";
       const detail = [node[5] && category, `${labels.demand} ${node[2]}`, `${labels.route} ${node[3] + 1}`];
       return [node[5] || category || labels.customer, detail.filter(Boolean).join(" · ")];
@@ -2155,13 +2509,20 @@
     const showTip = (event) => {
       const [feature] = drag
         ? []
-        : map.queryRenderedFeatures(event.point, { layers: ["depot", "depot-star", ...NEEDLE_LAYERS, "customers"] });
-      canvas.style.cursor = feature ? "pointer" : "";
-      tip.hidden = !feature;
-      if (!feature) return;
+        : map.queryRenderedFeatures(event.point, { layers: ["depot-yard", "depot-star", "customers"] });
+      // Un client se désigne par son point au sol ou par son tas de caisses.
+      let target = null; // le rang du client, ou -1 pour le dépôt
+      if (feature) target = feature.layer.id.startsWith("depot") ? -1 : feature.properties.n;
+      else if (!drag && trucks) {
+        const pile = trucks.pick(event.point);
+        if (pile >= 0) target = pile;
+      }
+      canvas.style.cursor = target === null ? "" : "pointer";
+      tip.hidden = target === null;
+      if (target === null) return;
       // Tant que le visiteur lit une infobulle, la caméra ne reprend pas son programme.
       if (!state.auto) state.resumeAt = performance.now() + IDLE;
-      const [title, detail] = describe(feature);
+      const [title, detail] = describe(target);
       tip.replaceChildren(Object.assign(document.createElement("strong"), { textContent: title }));
       if (detail) tip.append(Object.assign(document.createElement("span"), { textContent: detail }));
       const left = Math.min(container.clientWidth - tip.offsetWidth - 8, event.point.x + 14);
@@ -2176,7 +2537,7 @@
 
     // Changement de thème : par le bouton de l'en-tête (attribut data-theme) ou par le système.
     const retheme = () => {
-      colors = applyTheme(map, routes, trucks, facades, trees);
+      colors = applyTheme(map, routes, trucks, facades, trees, depot);
       draw();
     };
     new MutationObserver(retheme).observe(document.documentElement, {
@@ -2225,7 +2586,7 @@
   }
 
   async function init() {
-    const [{ scene, layers, truck, trees }] = await Promise.all([
+    const [{ scene, layers, truck, trees, depot }] = await Promise.all([
       fetchScene(),
       loadScript(assets.script),
       loadStyle(assets.style),
@@ -2242,7 +2603,7 @@
     const map = createMap(container, scene, layers, routes);
     // À l'événement « load », la carte a déjà été dessinée une fois en entier : elle peut apparaître.
     map.once("load", () => {
-      start(map, scene, routes, truck, layers.buildings, { ...trees, points: layers.trees });
+      start(map, scene, routes, truck, layers.buildings, { ...trees, points: layers.trees }, depot);
       host.classList.add("is-live");
     });
   }
