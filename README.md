@@ -44,7 +44,7 @@ Ce que HAL ne sait pas se déclare dans la section `[pubs]` de `content.toml` : 
 
 Le fond de l'en-tête affiche une instance CVRP de 100 clients à Lorient, générée et résolue avec [MAMUT-routing-tools](https://github.com/ANR-MAMUT/MAMUT-routing-tools), dans la ville en relief rendue avec MapLibre GL JS. La page montre d'abord un dessin SVG de la solution ; la carte 3D le remplace quand le navigateur le permet, et le dessin reste en place sans JavaScript, sans WebGL ou en mode économie de données.
 
-La carte reste à l'écran pendant que la page défile : la présentation monte et s'efface, puis l'encart de l'instance et les commandes de la carte apparaissent, et la carte devient manipulable (glisser pour tourner, clic droit pour déplacer, Ctrl + molette pour zoomer). Une invitation en bas de l'écran indique d'abord de faire défiler vers la carte, puis vers la rubrique suivante.
+La carte reste à l'écran pendant que la page défile : la présentation monte et s'efface, puis l'encart de l'instance et les commandes de la carte apparaissent, et la carte devient manipulable (glisser pour déplacer, clic droit pour tourner et incliner, Ctrl + molette pour zoomer). Une invitation en bas de l'écran indique d'abord de faire défiler vers la carte, puis vers la rubrique suivante.
 
 La ville n'est reprise que sur un disque de 7,5 km de rayon autour de la solution (`DATA_RADIUS` dans le script, détaillée jusqu'à `DETAIL_RADIUS` et simplifiée au-delà). `static/map.js` empêche la caméra d'en montrer le bord : le zoom arrière s'arrête à la vue d'ensemble, et la vue se resserre d'elle-même quand on l'incline. Sur un écran étroit, la vue d'ensemble ne montre donc qu'une partie de la solution.
 

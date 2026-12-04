@@ -929,12 +929,12 @@
       { capture: true },
     );
 
-    // À la souris, comme dans une visionneuse 3D : glisser fait tourner et basculer la ville,
-    // glisser avec le bouton droit la fait coulisser (dans les limites que fixe constrain).
+    // À la souris, comme sur une carte : glisser fait coulisser la ville (dans les limites que
+    // fixe constrain), glisser avec le bouton droit la fait tourner et basculer.
     canvas.addEventListener("pointerdown", (event) => {
       if (event.pointerType !== "mouse" || (event.button !== 0 && event.button !== 2)) return;
       takeOver();
-      drag = { x: event.clientX, y: event.clientY, pan: event.button === 2 };
+      drag = { x: event.clientX, y: event.clientY, pan: event.button === 0 };
       canvas.setPointerCapture(event.pointerId);
       host.classList.add("is-dragging");
     });
@@ -957,7 +957,7 @@
       drag.y = event.clientY;
       state.resumeAt = performance.now() + IDLE;
     });
-    // Le bouton droit sert à déplacer la vue : pas de menu contextuel sur la carte.
+    // Le bouton droit sert à faire tourner la vue : pas de menu contextuel sur la carte.
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     const release = () => {
       drag = null;
