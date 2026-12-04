@@ -463,6 +463,7 @@ def render_scene(lang, root):
             "scene": asset(root, "scene/lorient.json"),
             "geometry": asset(root, "scene/lorient.bin"),
             "truck": asset(root, "scene/truck.bin"),  # le camion, écrit par tools/build_truck.py
+            "trees": asset(root, "scene/trees.bin"),  # les arbres, écrits par tools/build_trees.py
             "script": asset(root, "vendor/maplibre-gl/maplibre-gl.js"),
             "style": asset(root, "vendor/maplibre-gl/maplibre-gl.css"),
         },

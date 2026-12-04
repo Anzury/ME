@@ -17,6 +17,7 @@ La mise en page et la police viennent de l'habillage « Nocturne » du site [MAM
 | l'effacement de la présentation au défilement | `static/site.js` (et `.hero` dans `static/style.css`) |
 | l'instance affichée dans l'en-tête | `tools/build_scene.py` (voir plus bas) |
 | le camion des tournées | `tools/build_truck.py`, avec Blender (voir plus bas) |
+| les arbres de la carte | `tools/build_trees.py` pour leur forme, avec Blender, et `tools/build_scene.py` pour leur emplacement (voir plus bas) |
 
 Chaque texte de `content.toml` existe en deux versions, `en` et `fr`. Les champs facultatifs de `[site]` (courriel, Google Scholar, LinkedIn, CV) n'apparaissent sur le site que s'ils sont remplis. Pour proposer un CV, déposer le PDF dans `static/` et indiquer son chemin dans `cv`.
 
@@ -53,17 +54,20 @@ Pendant ce temps, la caméra passe d'un camion à l'autre. Elle descend à haute
 
 Vus de près, les bâtiments ne sont plus des blocs unis : `static/map.js` dessine sur chacun de leurs murs une façade, avec des étages, des travées et une fenêtre dans chacune. Dans le thème sombre, une partie des fenêtres est éclairée. Ces façades sont les mêmes partout (elles ne reprennent pas les vrais bâtiments) et s'effacent avec la distance : de loin, la ville garde ses blocs. Leurs dimensions (`STOREY`, `BAY`) et la distance à laquelle elles s'effacent (`FACADE_GRAIN`) sont en tête de `static/map.js`, les couleurs des fenêtres dans `static/style.css` (`--map-window`, `--map-window-lit`).
 
+Vue de près, la ville a aussi ses arbres : ceux des rues, des parcs et des bois (voir « Les arbres »). Comme les façades, ils ne se voient pas de loin : ils poussent quand la caméra descend.
+
 De loin, les camions sont des pions : agrandis, posés par-dessus la ville. De près, ils roulent dans les rues : deux fois plus grands que nature, et cachés par les bâtiments qui sont devant eux (il n'en reste alors qu'une silhouette, pour ne pas les perdre de vue). Les aiguilles des clients s'affinent de la même façon quand la caméra s'approche.
 
 La carte reste à l'écran pendant que la page défile : la présentation monte et s'efface, puis l'encart de l'instance et les commandes de la carte apparaissent, et la carte devient manipulable (glisser pour déplacer, clic droit pour tourner et incliner, Ctrl + molette pour zoomer). Une invitation en bas de l'écran indique d'abord de faire défiler vers la carte, puis vers la rubrique suivante.
 
 La ville n'est reprise que sur un disque de 7,5 km de rayon autour de la solution (`DATA_RADIUS` dans le script, détaillée jusqu'à `DETAIL_RADIUS` et simplifiée au-delà). `static/map.js` empêche la caméra d'en montrer le bord : le zoom arrière s'arrête à la vue d'ensemble, et la vue se resserre d'elle-même quand on l'incline. Sur un écran étroit, la vue d'ensemble ne montre donc qu'une partie de la solution.
 
-La scène tient en trois fichiers versionnés, que la construction du site se contente de lire :
+La scène tient en quatre fichiers versionnés, que la construction du site se contente de lire :
 
 - `static/scene/lorient.json` : l'instance, les clients, les tournées (avec l'ordre de visite des clients et les limites de vitesse le long du trajet) et le dessin de repli ;
-- `static/scene/lorient.bin` : la géométrie (bâtiments, eau, rues, tracé des tournées), compressée ;
-- `static/scene/truck.bin` : le camion (voir « Le camion »), compressé.
+- `static/scene/lorient.bin` : la géométrie (bâtiments, eau, rues, emplacement des arbres, tracé des tournées), compressée ;
+- `static/scene/truck.bin` : le camion (voir « Le camion »), compressé ;
+- `static/scene/trees.bin` : les deux modèles d'arbres (voir « Les arbres »), compressés.
 
 Pour les régénérer, par exemple avec une autre instance, il faut [uv](https://docs.astral.sh/uv/) et un dépôt MAMUT-routing dont l'environnement est installé (`uv sync`) :
 
@@ -71,7 +75,7 @@ Pour les régénérer, par exemple avec une autre instance, il faut [uv](https:/
 uv run tools/build_scene.py --mamut-root ~/chemin/vers/MAMUT-routing
 ```
 
-Le script appelle le générateur d'instance de MAMUT-routing-tools puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils et y lit la limite de vitesse de chaque rue, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. L'option `only_intersections` y est désactivée : chaque client se rattache au point de rue le plus proche de lui, et non au carrefour le plus proche, si bien que les camions s'arrêtent devant lui. Le script tourne aussi sous Windows. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, changer l'emprise `SCENE` déclenche un nouveau téléchargement, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
+Le script appelle le générateur d'instance de MAMUT-routing-tools puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils et y lit la limite de vitesse de chaque rue, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les arbres, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. L'option `only_intersections` y est désactivée : chaque client se rattache au point de rue le plus proche de lui, et non au carrefour le plus proche, si bien que les camions s'arrêtent devant lui. Le script tourne aussi sous Windows. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, changer l'emprise `SCENE` déclenche un nouveau téléchargement, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
 
 ### Le camion
 
@@ -107,6 +111,25 @@ Sur la carte, `static/map.js` dessine les camions avec un calque WebGL. Ses rég
 - `DWELL` et `GAP` : la durée d'une livraison et l'écart entre deux départs, à l'écran ;
 - `STAY`, `GLANCE` et `LINGER` : le temps que la caméra passe près d'un camion, celui qu'elle passe sur la vue d'ensemble avant le suivant, et celui qu'elle accepte d'attendre pour voir finir une livraison ;
 - `CLOSE_SPAN`, `CLOSE_PITCH` et `FOLLOW` : la largeur de terrain que montre la caméra quand elle suit un camion, son inclinaison, et la durée sur laquelle elle lisse le trajet du camion.
+
+### Les arbres
+
+La carte plante environ 29 000 arbres dans la partie de la ville vue de près. Ils ont deux origines, réunies par `tools/build_scene.py` :
+
+- les arbres relevés dans OpenStreetMap, un par un ou par alignements : environ 4 000, surtout le long des rues et sur les places. Ils sont à leur vraie place ;
+- les arbres semés par le script dans les bois, les parcs, les jardins et les cimetières, dont OpenStreetMap ne donne que le contour : environ 25 000. Leur place est tirée au hasard, toujours de la même façon d'une exécution à l'autre, à l'écart de l'eau, des bâtiments, des rues et des voies ferrées.
+
+Les réglages sont en tête du script : `TREE_WOOD_STEP`, `TREE_PARK_STEP` et `TREE_ROW_STEP` fixent l'écart entre deux arbres d'un bois, d'un parc et d'un alignement, `CONIFERS` la part de résineux d'un bois selon le feuillage qu'OpenStreetMap lui donne, et `ROAD_CLEARANCE` la distance qu'un arbre semé garde avec chaque classe de rue.
+
+Il n'y a que deux modèles, un feuillu et un résineux, à grandes facettes comme les bâtiments. Ils sont modélisés dans Blender par `tools/build_trees.py`, qui s'emploie comme le script du camion :
+
+```bash
+blender --background --python tools/build_trees.py
+```
+
+Le script écrit `models/trees.blend` et `static/scene/trees.bin` (environ 150 triangles pour 2 Ko). `-- --preview apercu.png` rend une image des deux arbres, et `-- --export` réexporte des modèles retouchés à la main. Les conventions de l'export sont rappelées en tête du script : chaque sous-collection de la collection `trees` est un modèle, le pied de l'arbre est l'origine de son objet `trunk`, et le nom de la matière de chaque face (`trunk`, `leaf`, `leaf2`) choisit sa couleur.
+
+Sur la carte, `static/map.js` dessine chaque modèle autant de fois qu'il y a d'arbres, en donnant à chacun une taille, une orientation et une nuance tirées de sa position : deux modèles suffisent à ce qu'un bois ne paraisse pas fait d'un seul arbre. `TREE_GRAIN`, en tête du fichier, règle la distance à laquelle les arbres poussent ; leurs couleurs sont les variables `--map-tree`, `--map-tree-light` et `--map-trunk` de `static/style.css`.
 
 ## Mise en ligne
 

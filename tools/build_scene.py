@@ -10,7 +10,7 @@
 L'instance est générée et résolue avec MAMUT-routing-tools (son générateur d'instance, puis
 `mamut-tools solve`), et les tournées suivent les rues grâce à son moteur de graphe routier. La ville
 vient de deux sources ouvertes : les bâtiments et leurs hauteurs de la BD TOPO de l'IGN, le trait de
-côte, l'eau, les espaces verts, les rues et les voies ferrées d'OpenStreetMap.
+côte, l'eau, les espaces verts, les arbres, les rues et les voies ferrées d'OpenStreetMap.
 
 La carte occupe toute la largeur de la page : la ville est donc reprise bien au-delà de la solution,
 sur un disque assez grand pour que la vue d'ensemble n'en montre jamais le bord (voir DATA_RADIUS).
@@ -18,7 +18,7 @@ sur un disque assez grand pour que la vue d'ensemble n'en montre jamais le bord 
 Le résultat tient en deux fichiers, à committer :
 
     static/scene/lorient.json   l'instance, les clients, les tournées et le dessin de repli
-    static/scene/lorient.bin    la géométrie (bâtiments, eau, rues, tracé des tournées), compressée
+    static/scene/lorient.bin    la géométrie (bâtiments, eau, rues, arbres, tracé des tournées), compressée
 
 Ce script ne sert qu'à régénérer la scène : le site lui-même se construit sans lui (voir build.py).
 Les téléchargements sont gardés dans .cache/scene/, un fichier par emprise ; supprimer ce dossier
@@ -75,6 +75,16 @@ UNIT = 0.5  # pas de la grille sur laquelle les coordonnées sont arrondies, en 
 # les SAMPLE mètres, et un tronçon de rue ne compte que s'il passe à moins de ROAD_REACH mètres.
 SAMPLE = 10
 ROAD_REACH = 8
+# Les arbres de la partie de la ville vue de près. Un bois en reçoit un tous les TREE_WOOD_STEP
+# mètres ; un parc, un jardin ou un cimetière, un tous les TREE_PARK_STEP mètres, une maille sur deux
+# restant vide ; un alignement d'arbres, un tous les TREE_ROW_STEP mètres.
+TREE_WOOD_STEP = 10
+TREE_PARK_STEP = 24
+TREE_ROW_STEP = 9
+# La part de résineux d'un bois, d'après son feuillage dans OpenStreetMap (None : non renseigné).
+CONIFERS = {"needleleaved": 0.9, "mixed": 0.4, "broadleaved": 0.03, None: 0.15}
+# Un arbre semé reste à cette distance, en mètres, des grands axes, des rues et des dessertes.
+ROAD_CLEARANCE = {0: 9, 1: 6, 2: 3.5}
 EARTH_RADIUS = 6371008.8
 LON0 = (SCENE["west"] + SCENE["east"]) / 2
 LAT0 = (SCENE["south"] + SCENE["north"]) / 2
@@ -115,6 +125,13 @@ ROAD_CLASSES = {
 }
 QUERY_ROADS = f"""[out:json][timeout:180][bbox:{BBOX}];
 way["highway"~"^({"|".join(ROAD_CLASSES)})$"];
+out geom qt;
+"""
+QUERY_TREES = f"""[out:json][timeout:180][bbox:{BBOX}];
+(
+  node["natural"="tree"];
+  way["natural"="tree_row"];
+);
 out geom qt;
 """
 BDTOPO = "https://data.geopf.fr/wfs/ows"
@@ -553,6 +570,104 @@ def pack(layers):
     return bytes(out)
 
 
+def build_trees(base, planted, core, water, solid, roads, rails):
+    """Les arbres de la partie de la ville vue de près : la couche, puis leur nombre par origine.
+
+    Trois origines : les arbres et les alignements relevés dans OpenStreetMap, placés tels quels ;
+    les bois, remplis d'arbres ; les parcs, jardins et cimetières, plantés plus clair. Un arbre semé
+    ne tombe ni dans l'eau, ni sur un bâtiment, une rue ou une voie ferrée, ni contre un arbre relevé.
+    Le tirage est toujours le même : deux exécutions donnent les mêmes arbres.
+
+    La couche a deux objets, les feuillus puis les résineux, chacun fait d'une seule suite de points.
+    """
+    import numpy as np
+    import shapely
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    from shapely.strtree import STRtree
+
+    dice = np.random.default_rng(INSTANCE["seed"])
+    nowhere = np.empty((0, 2))
+
+    def sow(area, step, share):
+        """Des points dans `area` : une grille de pas `step`, chaque maille décalée au hasard, dont
+        seule la part `share` est gardée."""
+        area = area.intersection(core)
+        if area.is_empty:
+            return nowhere
+        west, south, east, north = area.bounds
+        xs, ys = np.meshgrid(np.arange(west, east, step), np.arange(south, north, step))
+        points = np.column_stack((xs.ravel(), ys.ravel())) + dice.uniform(0.1, 0.9, (xs.size, 2)) * step
+        points = points[dice.random(len(points)) < share]
+        shapely.prepare(area)
+        return points[shapely.contains_xy(area, points[:, 0], points[:, 1])]
+
+    def clear(points, obstacles, distance):
+        """Les points situés à plus de `distance` mètres de tous les obstacles."""
+        if not len(points) or not len(obstacles):
+            return points
+        near = STRtree(obstacles).query(shapely.points(points), predicate="dwithin", distance=distance)
+        keep = np.ones(len(points), dtype=bool)
+        keep[near[0]] = False
+        return points[keep]
+
+    # Les arbres relevés : un point par arbre, et un point tous les TREE_ROW_STEP mètres d'un alignement.
+    mapped = {False: [], True: []}  # feuillus, résineux
+    for element in planted:
+        conifer = element.get("tags", {}).get("leaf_type") == "needleleaved"
+        if element["type"] == "node":
+            mapped[conifer].append(xy(element["lon"], element["lat"]))
+        elif len(points := way_points(element)) >= 2:
+            row = LineString(points)
+            count = max(1, round(row.length / TREE_ROW_STEP))
+            mapped[conifer] += [row.interpolate((index + 0.5) / count, normalized=True).coords[0] for index in range(count)]
+    shapely.prepare(core)
+    for conifer, points in mapped.items():
+        points = np.array(points).reshape(-1, 2)
+        mapped[conifer] = points[shapely.contains_xy(core, points[:, 0], points[:, 1])]
+
+    # Les arbres semés, dans les bois (rangés par part de résineux) puis dans les parcs.
+    woods, parks = {}, []
+    for element in base:
+        tags = element.get("tags", {})
+        wooded = tags.get("natural") == "wood" or tags.get("landuse") == "forest"
+        park = tags.get("leisure") in ("park", "garden") or tags.get("landuse") in ("cemetery", "village_green")
+        if (wooded or park) and (polygon := osm_polygon(element)) is not None and not polygon.is_empty:
+            if wooded:
+                woods.setdefault(CONIFERS.get(tags.get("leaf_type"), CONIFERS[None]), []).append(polygon)
+            else:
+                parks.append(polygon)
+    sown = {False: [nowhere], True: [nowhere]}
+    for share, polygons in sorted(woods.items()):
+        points = sow(unary_union(polygons), TREE_WOOD_STEP, 0.85)
+        conifer = dice.random(len(points)) < share
+        sown[False].append(points[~conifer])
+        sown[True].append(points[conifer])
+    forest = unary_union([polygon for polygons in woods.values() for polygon in polygons])
+    points = sow(unary_union(parks).difference(forest), TREE_PARK_STEP, 0.5)
+    conifer = dice.random(len(points)) < 0.1
+    sown[False].append(points[~conifer])
+    sown[True].append(points[conifer])
+
+    known = shapely.points(np.concatenate([mapped[False], mapped[True]]))
+    shapely.prepare(water)
+    features, counts = [], {"relevés": 0, "semés": 0}
+    for conifer in (False, True):
+        points = np.concatenate(sown[conifer])
+        points = points[~shapely.contains_xy(water, points[:, 0], points[:, 1])]
+        points = clear(points, solid, 2.5)
+        for road_class, distance in ROAD_CLEARANCE.items():
+            points = clear(points, roads[road_class], distance)
+        points = clear(points, rails, 5)
+        points = clear(points, known, 4)
+        counts["relevés"] += len(mapped[conifer])
+        counts["semés"] += len(points)
+        # Sur la grille de la scène, sans doublon, les voisins côte à côte.
+        cells = {(round(x / UNIT), round(y / UNIT)) for x, y in np.concatenate([mapped[conifer], points])}
+        features.append((int(conifer), [sorted(cells, key=lambda cell: morton((0, [[cell]])))]))
+    return features, counts
+
+
 def scene_disc(instance):
     """Le disque de ville, son centre, et le rayon du plus petit cercle qui contient toute la solution."""
     from shapely.geometry import Point
@@ -579,6 +694,7 @@ def build_city(disc, centre):
 
     base = cached("osm-base", lambda: fetch_overpass(QUERY_BASE))["elements"]
     roads = cached("osm-roads", lambda: fetch_overpass(QUERY_ROADS))["elements"]
+    planted = cached("osm-trees", lambda: fetch_overpass(QUERY_TREES))["elements"]
     buildings = cached("bdtopo-batiment", fetch_bdtopo)["features"]
 
     (west, south), (east, north) = xy(SCENE["west"], SCENE["south"]), xy(SCENE["east"], SCENE["north"])
@@ -622,7 +738,7 @@ def build_city(disc, centre):
         merged = lines_of(linemerge(lines).intersection(core if road_class == 2 else disc))
         road_features += line_layer(merged, 1.0 if road_class == 2 else 1.5, road_class)
 
-    building_features = []
+    building_features, solid = [], []  # `solid` : les bâtiments de la partie vue de près
     for feature in buildings:
         properties = feature["properties"]
         height = properties.get("hauteur") or 3.0 * (properties.get("nombre_d_etages") or 1)
@@ -637,9 +753,14 @@ def build_city(disc, centre):
             if polygon.is_empty or not inside.contains(polygon.centroid):
                 continue
             # Tolérance de simplification en mètres, surface minimale en m², pas de grille.
-            detail = (0.5, 12, 1) if near.contains(polygon.centroid) else (1.5, 40, round(1 / UNIT))
+            close = near.contains(polygon.centroid)
+            if close:
+                solid.append(polygon)
+            detail = (0.5, 12, 1) if close else (1.5, 40, round(1 / UNIT))
             building_features += polygon_layer([polygon], *detail[:2], attr, detail[2])
     building_features.sort(key=morton)
+    tree_features, trees = build_trees(base, planted, core, water, solid, by_class, rails)
+    print(f"Arbres : {trees['relevés']} relevés dans OpenStreetMap, {trees['semés']} semés.", file=sys.stderr)
 
     layers = [
         polygon_layer(polygons_of(water), 1.5, 150),
@@ -649,6 +770,7 @@ def build_city(disc, centre):
         line_layer(lines_of(linemerge(rails).intersection(disc)), 1.0),
         sorted(road_features, key=morton),
         building_features,
+        tree_features,
     ]
     return layers, water
 
@@ -793,7 +915,7 @@ def main():
         "centre": [round(value, 6) for value in lonlat(*centre)],
         "radius": DATA_RADIUS,  # rayon du disque de ville, en mètres : la caméra ne voit pas au-delà
         "reach": round(reach),  # rayon du plus petit cercle qui contient la solution, en mètres
-        "layers": ["water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "routes"],
+        "layers": ["water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "trees", "routes"],
         "depot": [round(nodes[0]["lon"], 6), round(nodes[0]["lat"], 6)],
         "nodes": [
             [round(node["lon"], 6), round(node["lat"], 6), node["demand"], route_of[index], node["category"], node["name"]]

@@ -79,6 +79,10 @@
   /* Les fenêtres des bâtiments vus de près : éteintes, puis éclairées (thème sombre seulement). */
   --map-window: light-dark(#93a089, #17170f);
   --map-window-lit: #f5d98b;
+  /* Les arbres : leur feuillage, le haut du feuillage, plus clair, et leur tronc. */
+  --map-tree: light-dark(#7daa88, #38634a);
+  --map-tree-light: light-dark(#a6ceb1, #548568);
+  --map-trunk: light-dark(#8f7a5c, #4d4031);
 
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;

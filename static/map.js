@@ -7,8 +7,8 @@
    en place sans WebGL ou en mode économie de données.
 
    Les données viennent de tools/build_scene.py : static/scene/lorient.json (l'instance) et
-   static/scene/lorient.bin (la géométrie). Le camion vient de tools/build_truck.py, qui le modélise
-   dans Blender : static/scene/truck.bin. Les couleurs sont lues dans la feuille de style (variables
+   static/scene/lorient.bin (la géométrie). Le camion et les arbres viennent de tools/build_truck.py et
+   de tools/build_trees.py, qui les modélisent dans Blender : static/scene/truck.bin et trees.bin. Les couleurs sont lues dans la feuille de style (variables
    --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
 
    L'animation tourne en boucle : la solution complète vue de loin, puis les camions quittent le
@@ -64,7 +64,12 @@
   const STOREY = 3;
   const BAY = 2.8;
   const FACADE_GRAIN = 0.3;
-  const FACADE_CELL = 500; // côté des cases qui regroupent les murs, en mètres : seules les cases en vue sont dessinées
+  const FACADE_CELL = 500; // côté des cases qui regroupent les murs et les arbres, en mètres : seules les cases en vue sont dessinées
+  // Les arbres (voir createTrees). TREE_KINDS : le modèle des feuillus, puis celui des résineux.
+  // TREE_GRAIN : ils poussent quand la caméra s'approche, entre ces deux longueurs de terrain par
+  // pixel, en mètres ; de plus loin, ils ne sont pas dessinés.
+  const TREE_KINDS = ["broadleaf", "conifer"];
+  const TREE_GRAIN = [1.8, 0.9];
   const NEEDLE_LAYERS = ["spikes", "spikes-near"]; // les calques de ces deux aiguilles
   const LANE = 0.35; // décalage d'un camion vers la droite de sa route, en largeurs de camion
   const LIGHT = [-0.353, -0.504, 0.788]; // direction de la lumière (est, nord, haut) : celle de la carte
@@ -129,15 +134,21 @@
       const stream = response.body.pipeThrough(new DecompressionStream("deflate-raw"));
       return new Response(stream).arrayBuffer();
     };
-    const [scene, packed, truck] = await Promise.all([
+    const [scene, packed, truck, trees] = await Promise.all([
       fetch(assets.scene).then((response) => {
         if (!response.ok) throw new Error(`lorient.json : ${response.status}`);
         return response.json();
       }),
       inflated(assets.geometry, "lorient.bin"),
       inflated(assets.truck, "truck.bin"),
+      inflated(assets.trees, "trees.bin"),
     ]);
-    return { scene, layers: unpack(new Uint8Array(packed), scene), truck: unpackTruck(truck) };
+    return {
+      scene,
+      layers: unpack(new Uint8Array(packed), scene),
+      truck: unpackTruck(truck),
+      trees: unpackModels(trees),
+    };
   }
 
   /* Lit le format écrit par pack() dans tools/build_scene.py : des entiers de longueur variable,
@@ -237,6 +248,40 @@
       width: high[1] - low[1],
       centre: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2],
     };
+  }
+
+  /* Lit le format écrit par export() dans tools/build_trees.py : plusieurs modèles faits de
+     triangles, dont chaque sommet porte sa position, sa normale et le numéro de sa matière. Chaque
+     modèle reçoit le tableau que lit la carte graphique : sept nombres par sommet, en mètres. */
+  function unpackModels(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    if (String.fromCharCode(...bytes.subarray(0, 4)) !== "MDL1") throw new Error("trees.bin : format inconnu");
+    const quantum = view.getFloat32(4, true);
+    let position = 10;
+    const text = () => {
+      const end = position + 1 + bytes[position];
+      const value = String.fromCharCode(...bytes.subarray(position + 1, end));
+      position = end;
+      return value;
+    };
+    const materials = Array.from({ length: bytes[8] }, text);
+    const models = Array.from({ length: bytes[9] }, () => {
+      const name = text();
+      position += 4;
+      return { name, count: view.getUint32(position - 4, true) };
+    });
+    for (const model of models) {
+      model.vertices = new Float32Array(model.count * 7);
+      for (let index = 0; index < model.count; index += 1, position += 10) {
+        for (let axis = 0; axis < 3; axis += 1) {
+          model.vertices[index * 7 + axis] = view.getInt16(position + 2 * axis, true) * quantum;
+          model.vertices[index * 7 + 3 + axis] = view.getInt8(position + 6 + axis) / 127;
+        }
+        model.vertices[index * 7 + 6] = bytes[position + 9];
+      }
+    }
+    return { materials, models };
   }
 
   /* ── Géométrie ─────────────────────────────────────────────────────────── */
@@ -580,6 +625,9 @@
       headlight: color("--map-vehicle-light"),
       pane: color("--map-window"),
       lamp: color("--map-window-lit"),
+      trunk: color("--map-trunk"),
+      leaf: color("--map-tree"),
+      leaf2: color("--map-tree-light"),
       // Thème sombre : le sol de la carte y est plus foncé que le gris moyen.
       dark: 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128,
     };
@@ -1134,6 +1182,28 @@
       gl_FragColor = vec4(pane.rgb * cover, pane.a * cover + (1.0 - pane.a * cover) * shade);
     }`;
 
+  /* Les coordonnées de Mercator d'un point (longitude, latitude), comme les compte MapLibre. */
+  const mercator = ([lon, lat]) => [
+    (lon + 180) / 360,
+    (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / 360,
+  ];
+
+  /* Le centre de la vue, en coordonnées de Mercator, et la distance du coin de l'image le plus
+     lointain : au-delà, rien n'est en vue. */
+  function viewReach(map) {
+    const centre = window.maplibregl.MercatorCoordinate.fromLngLat(map.getCenter());
+    const { clientWidth: width, clientHeight: height } = map.getContainer();
+    const reach = Math.max(
+      ...[0, width].flatMap((x) =>
+        [0, height].map((y) => {
+          const corner = window.maplibregl.MercatorCoordinate.fromLngLat(map.unproject([x, y]));
+          return Math.hypot(corner.x - centre.x, corner.y - centre.y);
+        }),
+      ),
+    );
+    return { centre, reach };
+  }
+
   /* La matrice qui pose sur la carte un repère en mètres (est, nord, haut) : son origine est au
      point de coordonnées de Mercator `x`, `y`, où un mètre vaut `k`. */
   function localFrame(projection, x, y, k) {
@@ -1154,10 +1224,6 @@
     const maplibregl = window.maplibregl;
     const metre = maplibregl.MercatorCoordinate.fromLngLat(scene.centre).meterInMercatorCoordinateUnits();
     const side = FACADE_CELL * metre;
-    const mercator = ([lon, lat]) => [
-      (lon + 180) / 360,
-      (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / 360,
-    ];
     // Les murs de chaque case : six nombres par mur (ses deux bouts, la hauteur, le nombre du bâtiment).
     const cells = new Map();
     buildings.forEach((feature, number) => {
@@ -1276,15 +1342,7 @@
         const pixel = 1 / scaleAt(scene, map.getZoom()); // mètres par pixel au centre de la vue
         if (!program || pixel > 12 * FACADE_GRAIN) return;
         const projection = args.defaultProjectionData.mainMatrix;
-        const centre = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter());
-        // Les cases en vue : à moins de la distance du coin de l'image le plus lointain.
-        const { clientWidth: width, clientHeight: height } = map.getContainer();
-        const reach = Math.max(
-          ...[0, width].flatMap((x) => [0, height].map((y) => {
-            const corner = maplibregl.MercatorCoordinate.fromLngLat(map.unproject([x, y]));
-            return Math.hypot(corner.x - centre.x, corner.y - centre.y);
-          })),
-        );
+        const { centre, reach } = viewReach(map);
         const visible = [...cells.values()].filter(
           (cell) => Math.hypot(cell.x - centre.x, cell.y - centre.y) < reach + side,
         );
@@ -1297,6 +1355,147 @@
         gl.depthMask(false);
         draw(projection, visible, pixel / depth);
         gl.depthMask(true);
+      },
+    };
+    return layer;
+  }
+
+  /* ── Arbres ────────────────────────────────────────────────────────────── */
+
+  /* Les arbres sont deux modèles, un feuillu et un résineux, dessinés autant de fois qu'il y a
+     d'arbres. Chacun tire de la position de son pied une orientation, une taille et une nuance qui
+     lui sont propres. `uGrow` les fait pousser quand la caméra s'approche. */
+  const TREE_VERTEX = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute float aMaterial;
+    attribute vec2 aFoot; // le pied de l'arbre, en 1/32 de mètre autour du centre de sa case
+    uniform mat4 uMatrix;
+    uniform vec3 uLight;
+    uniform float uGrow; // taille des arbres, de 0 à 1
+    uniform vec4 uColors[MATERIALS];
+    varying vec3 vColor;
+    float chance(vec2 seed) {
+      return fract(sin(dot(seed, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+    vec3 turned(vec3 value, vec2 spin) {
+      return vec3(value.x * spin.x - value.y * spin.y, value.x * spin.y + value.y * spin.x, value.z);
+    }
+    void main() {
+      float turn = 6.2832 * chance(aFoot);
+      vec2 spin = vec2(cos(turn), sin(turn));
+      vec3 position = turned(aPosition, spin) * (0.75 + 0.5 * chance(aFoot + 7.0)) * uGrow;
+      gl_Position = uMatrix * vec4(aFoot / 32.0 + position.xy, position.z, 1.0);
+      vec3 normal = turned(aNormal, spin);
+      float lit = 0.62 + 0.38 * max(dot(normal, uLight), 0.0) + 0.06 * normal.z;
+      vColor = uColors[int(aMaterial + 0.5)].rgb * lit * (0.9 + 0.2 * chance(aFoot + 3.0));
+    }`;
+  const TREE_FRAGMENT = `
+    precision mediump float;
+    varying vec3 vColor;
+    void main() {
+      gl_FragColor = vec4(vColor, 1.0);
+    }`;
+
+  /* Le calque des arbres. `kit` vient de unpackModels ; `features` est la couche des arbres de la
+     scène : un objet par modèle, fait des pieds de ses arbres. Comme les murs des façades, les arbres
+     sont rangés par cases, dont seules celles qui sont en vue sont dessinées. `colors` reçoit les
+     couleurs des matières (voir applyTheme). */
+  function createTrees(scene, kit, features) {
+    const metre = window.maplibregl.MercatorCoordinate.fromLngLat(scene.centre).meterInMercatorCoordinateUnits();
+    const side = FACADE_CELL * metre;
+    const kinds = [];
+    for (const feature of features) {
+      const model = kit.models.find((item) => item.name === TREE_KINDS[feature.attr]);
+      const cells = new Map();
+      for (const point of feature.parts[0] || []) {
+        const [x, y] = mercator(point);
+        const column = Math.floor(x / side);
+        const row = Math.floor(y / side);
+        const key = `${column} ${row}`;
+        if (!cells.has(key)) cells.set(key, { x: (column + 0.5) * side, y: (row + 0.5) * side, feet: [] });
+        const cell = cells.get(key);
+        cell.feet.push(Math.round(((x - cell.x) / metre) * 32), Math.round(((cell.y - y) / metre) * 32));
+      }
+      let total = 0;
+      for (const cell of cells.values()) {
+        cell.start = total;
+        cell.count = cell.feet.length / 2;
+        total += cell.count;
+      }
+      const feet = new Int16Array(total * 2);
+      for (const cell of cells.values()) {
+        feet.set(cell.feet, cell.start * 2);
+        delete cell.feet;
+      }
+      if (model && total) kinds.push({ model, cells: [...cells.values()], feet, total });
+    }
+
+    let map;
+    let draw = null;
+    const layer = {
+      id: "trees",
+      type: "custom",
+      renderingMode: "3d",
+      count: kinds.reduce((sum, kind) => sum + kind.total, 0),
+      materials: kit.materials,
+      colors: new Float32Array(4 * kit.materials.length),
+      onAdd(owner, gl) {
+        map = owner;
+        // Un même arbre est dessiné pour chaque pied : il faut pouvoir répéter un dessin.
+        const extension = gl.drawArraysInstanced ? null : gl.getExtension("ANGLE_instanced_arrays");
+        if (!gl.drawArraysInstanced && !extension) throw new Error("dessin répété indisponible");
+        const repeat = (index, every) =>
+          extension ? extension.vertexAttribDivisorANGLE(index, every) : gl.vertexAttribDivisor(index, every);
+        const program = compile(gl, TREE_VERTEX.replace("MATERIALS", kit.materials.length), TREE_FRAGMENT);
+        const names = ["aPosition", "aNormal", "aMaterial", "aFoot"];
+        const at = Object.fromEntries(names.map((name) => [name, gl.getAttribLocation(program, name)]));
+        const uniforms = Object.fromEntries(
+          ["uMatrix", "uLight", "uGrow", "uColors"].map((name) => [name, gl.getUniformLocation(program, name)]),
+        );
+        for (const kind of kinds) {
+          kind.mesh = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, kind.mesh);
+          gl.bufferData(gl.ARRAY_BUFFER, kind.model.vertices, gl.STATIC_DRAW);
+          kind.buffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, kind.buffer);
+          gl.bufferData(gl.ARRAY_BUFFER, kind.feet, gl.STATIC_DRAW);
+        }
+        draw = (projection, grow) => {
+          const { centre, reach } = viewReach(map);
+          gl.useProgram(program);
+          gl.uniform3fv(uniforms.uLight, LIGHT);
+          gl.uniform1f(uniforms.uGrow, grow);
+          gl.uniform4fv(uniforms.uColors, layer.colors);
+          for (const name of names) gl.enableVertexAttribArray(at[name]);
+          repeat(at.aFoot, 1);
+          for (const kind of kinds) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, kind.mesh);
+            gl.vertexAttribPointer(at.aPosition, 3, gl.FLOAT, false, 28, 0);
+            gl.vertexAttribPointer(at.aNormal, 3, gl.FLOAT, false, 28, 12);
+            gl.vertexAttribPointer(at.aMaterial, 1, gl.FLOAT, false, 28, 24);
+            gl.bindBuffer(gl.ARRAY_BUFFER, kind.buffer);
+            for (const cell of kind.cells) {
+              if (Math.hypot(cell.x - centre.x, cell.y - centre.y) > reach + side) continue;
+              gl.uniformMatrix4fv(uniforms.uMatrix, false, localFrame(projection, cell.x, cell.y, metre));
+              gl.vertexAttribPointer(at.aFoot, 2, gl.SHORT, false, 4, cell.start * 4);
+              if (extension) extension.drawArraysInstancedANGLE(gl.TRIANGLES, 0, kind.model.count, cell.count);
+              else gl.drawArraysInstanced(gl.TRIANGLES, 0, kind.model.count, cell.count);
+            }
+          }
+          repeat(at.aFoot, 0);
+          for (const name of names) gl.disableVertexAttribArray(at[name]);
+        };
+      },
+      render(gl, args) {
+        // De loin, pas d'arbres ; ils poussent quand la caméra s'approche.
+        const pixel = 1 / scaleAt(scene, map.getZoom()); // mètres par pixel au centre de la vue
+        const grow = 1 - smooth((pixel - TREE_GRAIN[1]) / (TREE_GRAIN[0] - TREE_GRAIN[1]));
+        if (!draw || grow <= 0) return;
+        gl.disable(gl.BLEND);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+        draw(args.defaultProjectionData.mainMatrix, grow);
       },
     };
     return layer;
@@ -1539,8 +1738,10 @@
     return map;
   }
 
-  function applyTheme(map, routes, trucks, facades) {
+  function applyTheme(map, routes, trucks, facades, trees) {
     const colors = palette();
+    // Les matières des arbres portent le nom de leur couleur dans la palette : trunk, leaf, leaf2.
+    if (trees) trees.colors = new Float32Array(trees.materials.flatMap((name) => [...channels(colors[name]), 1]));
     if (facades) {
       // Thème sombre : des fenêtres noires, dont une partie est éclairée. Thème clair : du verre.
       facades.pane = [...channels(colors.pane), colors.dark ? 0.6 : 0.5];
@@ -1602,7 +1803,7 @@
     return ["interpolate", ["linear"], ["line-progress"], ...stops];
   }
 
-  function start(map, scene, routes, model, buildings) {
+  function start(map, scene, routes, model, buildings, greenery) {
     const canvas = map.getCanvas();
     const container = map.getContainer();
     // Sans le calque des camions (programme refusé par la carte graphique), l'animation se joue sans eux.
@@ -1621,6 +1822,14 @@
     } catch (error) {
       console.warn("Façades indisponibles.", error);
       facades = null;
+    }
+    // Les arbres, eux aussi avant les aiguilles. Une scène plus ancienne n'en a pas.
+    let trees = greenery.points ? createTrees(scene, greenery, greenery.points) : null;
+    try {
+      if (trees) map.addLayer(trees, NEEDLE_LAYERS[0]);
+    } catch (error) {
+      console.warn("Arbres indisponibles.", error);
+      trees = null;
     }
     routes.forEach((route) => planRoute(scene, route, model));
     // La caméra ouvre chaque tour d'animation sur un camion différent : d'abord celui qui atteint son
@@ -1674,7 +1883,7 @@
     }
 
     let plan = stage(0);
-    let colors = applyTheme(map, routes, trucks, facades);
+    let colors = applyTheme(map, routes, trucks, facades, trees);
     let view = views(scene, ...layout());
     let drag = null;
     let aside = { left: 0, top: 0 }; // place que la présentation occupe devant la carte, en pixels
@@ -1967,7 +2176,7 @@
 
     // Changement de thème : par le bouton de l'en-tête (attribut data-theme) ou par le système.
     const retheme = () => {
-      colors = applyTheme(map, routes, trucks, facades);
+      colors = applyTheme(map, routes, trucks, facades, trees);
       draw();
     };
     new MutationObserver(retheme).observe(document.documentElement, {
@@ -2016,7 +2225,7 @@
   }
 
   async function init() {
-    const [{ scene, layers, truck }] = await Promise.all([
+    const [{ scene, layers, truck, trees }] = await Promise.all([
       fetchScene(),
       loadScript(assets.script),
       loadStyle(assets.style),
@@ -2033,7 +2242,7 @@
     const map = createMap(container, scene, layers, routes);
     // À l'événement « load », la carte a déjà été dessinée une fois en entier : elle peut apparaître.
     map.once("load", () => {
-      start(map, scene, routes, truck, layers.buildings);
+      start(map, scene, routes, truck, layers.buildings, { ...trees, points: layers.trees });
       host.classList.add("is-live");
     });
   }
