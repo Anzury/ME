@@ -1,7 +1,15 @@
 /* Feuille de style unique du site.
    L'habillage reprend « Nocturne », celui du site MAMUT-routing : même palette, même police,
    mêmes couleurs de tournées. Chaque couleur est définie une seule fois, en clair puis en sombre,
-   avec light-dark(). */
+   avec light-dark().
+
+   Espacements et interlignes suivent une grille, pour que les écarts se répondent d'un bloc à l'autre
+   (1rem = 16 px) :
+   - marges, retraits et écarts : 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4 ou 6rem, c'est-à-dire des multiples
+     de 4 px jusqu'à 16 px, puis de 8 px ; 0.125rem (2 px) ne sert qu'au retrait des petites étiquettes ;
+   - interlignes : 1.1 pour le nom et les chiffres, 1.3 pour les titres et le texte de présentation,
+     1.5 pour le texte courant.
+   Ce qui va ensemble est rapproché (0.25 à 0.5rem) ; les groupes sont séparés (1 à 2rem). */
 
 @font-face {
   font-family: "Inter";
@@ -77,7 +85,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 1rem/1.6 var(--sans);
+  font: 1rem/1.5 var(--sans);
   font-optical-sizing: auto;
   text-rendering: optimizeLegibility;
 }
@@ -109,7 +117,7 @@ a:hover { text-decoration-color: currentColor; }
 .wrap {
   max-width: 76rem;
   margin-inline: auto;
-  padding-inline: clamp(1.25rem, 4vw, 2.75rem);
+  padding-inline: clamp(1rem, 4vw, 3rem);
 }
 
 .skip {
@@ -117,12 +125,12 @@ a:hover { text-decoration-color: currentColor; }
   left: 1rem;
   top: -4rem;
   z-index: 20;
-  padding: 0.5rem 0.9rem;
+  padding: 0.5rem 1rem;
   background: var(--text);
   color: var(--bg);
   border-radius: 8px;
 }
-.skip:focus { top: 0.6rem; }
+.skip:focus { top: 0.5rem; }
 
 /* Petits intitulés en capitales : rubriques, encarts, catégories. */
 .kicker, .section > h2, .scene-kicker, .stats span, .chips-label, .period, .year {
@@ -147,14 +155,14 @@ a:hover { text-decoration-color: currentColor; }
 .bar {
   display: flex;
   align-items: center;
-  gap: 1.4rem;
+  gap: 1.5rem;
   min-height: var(--header-height);
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.75rem;
   margin-right: auto;
   color: var(--text);
   font-size: 1.03rem;
@@ -164,14 +172,14 @@ a:hover { text-decoration-color: currentColor; }
 }
 /* Le losange de MAMUT-routing. */
 .brand-mark {
-  width: 0.62rem;
-  height: 0.62rem;
+  width: 0.625rem;
+  height: 0.625rem;
   border-radius: 2px;
   background: linear-gradient(135deg, var(--accent), var(--cyan));
   transform: rotate(45deg);
 }
 
-.bar nav { display: flex; gap: 1.4rem; }
+.bar nav { display: flex; gap: 1.5rem; }
 .bar nav a, .lang {
   color: var(--muted);
   font-size: 0.875rem;
@@ -183,7 +191,7 @@ a:hover { text-decoration-color: currentColor; }
 .tools {
   display: flex;
   align-items: center;
-  gap: 0.9rem;
+  gap: 1rem;
 }
 .lang {
   font-size: 0.78rem;
@@ -201,7 +209,7 @@ a:hover { text-decoration-color: currentColor; }
   font: 0.72rem/1 var(--sans);
   cursor: pointer;
 }
-.theme-side { padding: 0.32rem 0.62rem; }
+.theme-side { padding: 0.25rem 0.5rem; }
 .theme-sun { background: light-dark(var(--accent-soft), transparent); color: light-dark(var(--accent), var(--muted)); }
 .theme-moon { background: light-dark(transparent, var(--accent-soft)); color: light-dark(var(--muted), var(--accent)); }
 html:not(.js) .theme-toggle { display: none; }
@@ -218,8 +226,8 @@ html:not(.js) .theme-toggle { display: none; }
   --fade: 0; /* 0 : présentation affichée, 1 : effacée devant la carte (réglé par site.js) */
   position: relative;
 }
-.hero-intro { padding-block: clamp(2.5rem, 6vw, 4rem) clamp(2.5rem, 5vw, 3.5rem); }
-.hero-text { max-width: 36rem; }
+.hero-intro { padding-block: clamp(2rem, 6vw, 4rem) clamp(2rem, 5vw, 3rem); }
+.hero-text { max-width: 30rem; }
 
 .has-scene {
   display: grid;
@@ -231,7 +239,7 @@ html:not(.js) .theme-toggle { display: none; }
   display: grid;
   align-items: center;
   min-height: var(--stage);
-  padding-block: 2.5rem 6.5rem; /* en bas, la place de l'invitation à faire défiler */
+  padding-block: 2rem 6rem; /* en bas, la place de l'invitation à faire défiler */
   pointer-events: none; /* seul le texte retient la souris : autour, elle atteint la carte */
 }
 .has-scene .hero-intro > .wrap { width: 100%; }
@@ -275,14 +283,16 @@ html:not(.js) .theme-toggle { display: none; }
   );
 }
 
+/* Le texte forme trois groupes : qui je suis (fonction, nom, laboratoire, serrés les uns contre les
+   autres), ce que je fais, où me trouver. L'écart grandit d'un groupe au suivant. */
 .kicker {
-  margin-bottom: 0.9rem;
+  margin-bottom: 0.5rem;
   color: var(--coral);
 }
 
 h1 {
-  font-size: clamp(2.5rem, 5.6vw, 3.9rem);
-  line-height: 1.06;
+  font-size: clamp(2.5rem, 5.6vw, 4rem);
+  line-height: 1.1;
   letter-spacing: -0.02em;
 }
 .grad {
@@ -293,29 +303,27 @@ h1 {
 }
 
 .where {
-  margin-top: 0.9rem;
+  margin-top: 0.25rem;
   color: var(--muted);
   font-size: 0.92rem;
 }
 .where a { color: inherit; }
 
 .lead {
-  margin-top: 1.4rem;
-  max-width: 35rem;
-  font-size: 1.08rem;
-  line-height: 1.65;
+  margin-top: 1rem;
+  line-height: 1.3;
 }
 
 /* Liens de profil : des boutons au contour fin ; le premier, celui du contact, porte l'accent. */
 .profile-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-top: 1.7rem;
+  gap: 0.5rem;
+  margin-top: 2rem;
 }
 .profile-links a {
   display: inline-block;
-  padding: 0.42rem 0.85rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
@@ -327,31 +335,31 @@ h1 {
 .profile-links li:first-child a {
   border: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 .profile-links li:first-child a:hover {
   background: color-mix(in srgb, var(--accent) 26%, transparent);
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .stats {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem 3rem;
-  margin-top: 2.6rem;
+  margin-top: 2rem;
 }
 .stats a { display: block; text-decoration: none; }
 .stats strong {
   display: block;
-  font-size: 1.9rem;
+  font-size: 2rem;
   font-weight: 500;
-  line-height: 1.2;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .stats span {
   display: block;
-  margin-top: 0.15rem;
+  margin-top: 0.25rem;
   color: var(--muted);
 }
 .stats li:nth-child(1) strong { color: var(--accent); }
@@ -423,7 +431,7 @@ h1 {
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
   gap: 0.75rem 1rem;
-  padding: 0 clamp(0.75rem, 2vw, 1.5rem) 0.85rem;
+  padding: 0 clamp(0.75rem, 2vw, 1.5rem) 1rem;
   pointer-events: none;
 }
 
@@ -443,29 +451,29 @@ h1 {
 
 .scene-panel {
   justify-self: start;
-  max-width: 25rem;
-  padding: 0.85rem 1rem 0.8rem;
+  max-width: 24rem;
+  padding: 0.75rem 1rem;
   border: 1px solid var(--edge);
   border-radius: 12px;
   background: var(--panel);
-  box-shadow: 0 14px 38px var(--shadow);
+  box-shadow: 0 16px 40px var(--shadow);
   pointer-events: auto;
 }
-.scene-kicker { margin-bottom: 0.3rem; color: var(--accent); }
+.scene-kicker { margin-bottom: 0.25rem; color: var(--accent); }
 .scene-title { font-size: 0.95rem; font-weight: 500; }
 .scene-title span { color: var(--muted); font-weight: 400; }
 .scene-meta, .scene-caption, .scene-hint { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
 .scene-meta { font-variant-numeric: tabular-nums; }
-.scene-caption { margin-top: 0.45rem; font-size: 0.78rem; }
+.scene-caption { margin-top: 0.5rem; font-size: 0.78rem; }
 .scene-caption a { color: inherit; }
 
 /* Commandes : le bouton de lecture, ajouté par map.js, et le rappel des gestes. */
 .scene-controls {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  margin-top: 0.65rem;
-  padding-top: 0.6rem;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
   border-top: 1px solid var(--line);
 }
 .scene:not(.is-live) .scene-controls, .hint-touch { display: none; }
@@ -484,8 +492,8 @@ h1 {
   flex: none;
   display: grid;
   place-items: center;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 2rem;
+  height: 2rem;
   padding: 0;
   color: var(--muted);
   cursor: pointer;
@@ -495,7 +503,7 @@ h1 {
 .scene-play .icon-play, .is-paused .scene-play .icon-pause { display: none; }
 .is-paused .scene-play .icon-play { display: inline; }
 
-.scene .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 0.85rem clamp(0.75rem, 2vw, 1.5rem) 0 0; }
+.scene .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 1rem clamp(0.75rem, 2vw, 1.5rem) 0 0; }
 .scene .maplibregl-ctrl-group button { width: 2rem; height: 2rem; }
 .scene .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line); }
 /* Les pictogrammes de MapLibre sont sombres : on les inverse sur fond sombre (light-dark() ne vaut que
@@ -511,8 +519,8 @@ h1 {
   grid-column: 2;
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  padding: 0.5rem 0.95rem 0.5rem 1.1rem;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem;
   border: 1px solid var(--edge);
   border-radius: 999px;
   background: var(--panel);
@@ -549,7 +557,7 @@ h1 {
 .scene-data {
   grid-column: 3;
   justify-self: end;
-  padding: 0.12rem 0.45rem;
+  padding: 0.125rem 0.5rem;
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   color: var(--muted);
@@ -561,12 +569,12 @@ h1 {
   position: absolute;
   z-index: 3;
   max-width: 16rem;
-  padding: 0.35rem 0.6rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
   font-size: 0.74rem;
-  line-height: 1.4;
+  line-height: 1.5;
   pointer-events: none;
 }
 .scene-tip strong { display: block; font-weight: 500; }
@@ -579,8 +587,8 @@ h1 {
   position: relative;
   display: grid;
   grid-template-columns: 10rem minmax(0, 1fr);
-  gap: 2.5rem;
-  padding-block: 3.25rem;
+  gap: 3rem;
+  padding-block: 3rem;
 }
 /* Filet qui s'estompe aux extrémités : la signature de Nocturne. */
 .section::before, .pub + .pub::before, .timeline li + li::before, .site-footer::before {
@@ -595,7 +603,7 @@ h1 {
   position: sticky;
   top: calc(var(--header-height) + 1.5rem);
   align-self: start;
-  padding-top: 0.45rem;
+  padding-top: 0.25rem;
   color: var(--muted);
   font-size: 0.72rem;
 }
@@ -612,7 +620,7 @@ h1 {
 /* Étiquettes teintées. */
 .tag {
   display: inline-block;
-  padding: 0.14rem 0.5rem;
+  padding: 0.125rem 0.5rem;
   border-radius: 6px;
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--muted);
@@ -631,15 +639,15 @@ h1 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.85rem;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
 }
 .chips-label {
-  margin-right: 0.4rem;
+  margin-right: 0.25rem;
   color: var(--muted);
 }
 .chip {
-  padding: 0.24rem 0.62rem;
+  padding: 0.25rem 0.5rem;
   border: 0;
   border-radius: 6px;
   background: none;
@@ -663,25 +671,25 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 
 /* ── Recherche, projets ──────────────────────────────────────────────────── */
 
-.thread { margin-top: 2.2rem; }
+.thread { margin-top: 2rem; }
 .thread > p:not(.chips) { margin-top: 0.5rem; }
 
 .project {
-  padding: 1.15rem 1.25rem 1.2rem;
+  padding: 1.5rem;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
 }
 .project + .project { margin-top: 1rem; }
-.project h3 { margin-top: 0.55rem; }
-.project > p:not(.chips) { margin-top: 0.45rem; }
+.project h3 { margin-top: 0.5rem; }
+.project > p:not(.chips) { margin-top: 0.5rem; }
 .project > .tag { margin-top: 0; }
 
 
 /* ── Publications ────────────────────────────────────────────────────────── */
 
 .section-body .year {
-  margin-top: 2.2rem;
+  margin-top: 2rem;
   color: var(--muted);
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
@@ -689,13 +697,15 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 
 .pub {
   position: relative;
-  padding-block: 1.25rem;
+  padding-block: 1.5rem;
   scroll-margin-top: calc(var(--header-height) + 1.5rem);
 }
+/* La première publication d'une année reste près de son millésime. */
+.pub:first-child { padding-top: 0.75rem; }
 /* Publication atteinte par un renvoi depuis la rubrique Recherche. */
 .pub:target {
-  margin-inline: -0.9rem;
-  padding-inline: 0.9rem;
+  margin-inline: -1rem;
+  padding-inline: 1rem;
   border-radius: 8px;
   background: var(--accent-soft);
 }
@@ -704,26 +714,26 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 .pub-meta {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
+  gap: 0.5rem;
   color: var(--muted);
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
 }
 .pub h4 {
-  margin-top: 0.45rem;
+  margin-top: 0.5rem;
   font-size: 1.06rem;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 .pub h4 a { color: var(--text); text-decoration: none; }
 .pub h4 a:hover { color: var(--accent); }
-.pub-authors { margin-top: 0.3rem; font-size: 0.93rem; }
+.pub-authors { margin-top: 0.25rem; font-size: 0.93rem; }
 .pub-authors strong { font-weight: 600; }
 .pub-venue, .pub-note { color: var(--muted); font-size: 0.9rem; }
 .pub-note { font-style: italic; }
 
 .panel {
-  margin-top: 0.8rem;
-  padding: 1rem 1.1rem;
+  margin-top: 0.75rem;
+  padding: 1rem;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
@@ -733,9 +743,9 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 .panel pre {
   margin: 0;
   overflow-x: auto;
-  font: 0.76rem/1.6 var(--mono);
+  font: 0.76rem/1.5 var(--mono);
 }
-.panel .copy { margin-top: 0.8rem; }
+.panel .copy { margin-top: 0.75rem; }
 
 
 /* ── Parcours ────────────────────────────────────────────────────────────── */
@@ -743,18 +753,18 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 .timeline li {
   position: relative;
   display: grid;
-  grid-template-columns: 9.5rem minmax(0, 1fr);
+  grid-template-columns: 10rem minmax(0, 1fr);
   gap: 1rem;
-  padding-block: 1.1rem;
+  padding-block: 1rem;
 }
 .timeline li:first-child { padding-top: 0; }
 .period {
-  padding-top: 0.42rem;
+  padding-top: 0.5rem;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .place { color: var(--muted); font-size: 0.92rem; }
-.timeline .place + p { margin-top: 0.4rem; font-size: 0.95rem; }
+.timeline .place + p { margin-top: 0.5rem; font-size: 0.95rem; }
 
 #contact .profile-links { margin-top: 1rem; }
 
@@ -763,14 +773,14 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 
 .site-footer {
   position: relative;
-  padding-block: 1.6rem 2.6rem;
+  padding-block: 1.5rem 3rem;
   color: var(--muted);
   font-size: 0.72rem;
 }
 .site-footer .wrap {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem 1.5rem;
+  gap: 0.25rem 1.5rem;
 }
 .site-footer a { color: inherit; }
 .site-footer a:hover { color: var(--accent); }
@@ -798,36 +808,35 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
 }
 
 @media (max-width: 52rem) {
-  :root { --header-height: 5.6rem; }
-  .bar { flex-wrap: wrap; gap: 0 1rem; padding-block: 0.6rem; }
+  :root { --header-height: 5.5rem; }
+  .bar { flex-wrap: wrap; gap: 0 1rem; padding-block: 0.5rem; }
   .bar nav {
     order: 3;
     width: 100%;
     justify-content: space-between;
     gap: 0.5rem;
-    padding-top: 0.4rem;
+    padding-top: 0.5rem;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .bar nav a { font-size: 0.8rem; }
-  .has-scene .hero-intro { padding-block: 1.5rem 5.75rem; }
+  .has-scene .hero-intro { padding-block: 1.5rem 6rem; }
   .has-scene .stats { display: none; }
-  .where { margin-top: 0.7rem; }
-  .lead { margin-top: 1rem; font-size: 1rem; line-height: 1.6; }
-  .profile-links { margin-top: 1.3rem; }
-  .stats { gap: 1rem 1.4rem; }
+  .profile-links { margin-top: 1.5rem; }
+  .stats { gap: 1rem 1.5rem; }
   /* Encart, invitation et source des données s'empilent en bas de la carte. */
-  .scene-foot { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.45rem; padding-bottom: 0.5rem; }
-  .scene-panel { justify-self: stretch; max-width: none; padding: 0.6rem 0.8rem; }
+  .scene-foot { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.5rem; padding-bottom: 0.5rem; }
+  .scene-panel { justify-self: stretch; max-width: none; padding: 0.5rem 0.75rem; }
   .scene-kicker, .scene-caption { display: none; }
-  .scene-controls { margin-top: 0.45rem; padding-top: 0.45rem; }
+  .scene-controls { margin-top: 0.5rem; padding-top: 0.5rem; }
   .scroll-cue, .scene-data { grid-column: 1; }
   .scene-data { justify-self: center; text-align: center; }
   .poster-routes path { stroke-width: 3.2; }
   .poster-customers circle { r: 4.6px; stroke-width: 1.2; }
-  .section { grid-template-columns: minmax(0, 1fr); gap: 1.3rem; padding-block: 2.5rem; }
+  .section { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-block: 2rem; }
+  .project { padding: 1rem; }
   .section > h2 { position: static; }
-  .timeline li { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
+  .timeline li { grid-template-columns: minmax(0, 1fr); gap: 0.25rem; }
   .footer-right { margin-left: 0; }
 }
 
@@ -844,7 +853,7 @@ html:not(.js) .toggle, html:not(.js) .copy { display: none; }
   .has-scene { display: block; }
   .has-scene .hero-intro { min-height: 0; padding-block: 1rem; }
   .has-scene .hero-text { opacity: 1; }
-  .section { grid-template-columns: 1fr; gap: 0.8rem; padding-block: 1.2rem; }
+  .section { grid-template-columns: 1fr; gap: 0.75rem; padding-block: 1rem; }
   .section > h2 { position: static; }
   .grad { color: var(--text); background: none; }
 }
