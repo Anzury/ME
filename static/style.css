@@ -501,6 +501,27 @@ h1 {
   .hint-mouse { display: none; }
   .hint-touch { display: block; }
 }
+/* Au doigt, un seul doigt fait défiler la page : s'il glisse sur la carte, MapLibre rappelle qu'il
+   en faut deux pour la déplacer. Le rappel est une étiquette en haut de la carte, et non le voile
+   que MapLibre étend sur elle. Il ne sert qu'au doigt : son texte pour la souris reste caché. */
+.scene .maplibregl-cooperative-gesture-screen {
+  align-items: flex-start;
+  padding: 1rem;
+  background: none;
+  color: var(--text);
+  font: 0.875rem/1.5 var(--sans);
+  transition: opacity 0.4s ease 1.2s;
+}
+.scene .maplibregl-cooperative-gesture-screen.maplibregl-show { transition: opacity 0.1s; }
+.scene .maplibregl-cooperative-gesture-screen .maplibregl-desktop-message { display: none; }
+.scene .maplibregl-cooperative-gesture-screen .maplibregl-mobile-message {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  text-align: center;
+}
 
 .scene-play, .scene .maplibregl-ctrl-group {
   border: 1px solid var(--line);

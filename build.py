@@ -71,7 +71,8 @@ UI = {
         "scene_data": "Map data: © OpenStreetMap contributors, IGN BD TOPO®.",
         "scene_map": "3D map of Lorient with the vehicle routes. Drag or use the arrow keys to move, right-drag to rotate and tilt.",
         "scene_hint": "Drag to move · Right-drag to rotate · Ctrl + scroll to zoom",
-        "scene_hint_touch": "Pinch to zoom · Two fingers to rotate and tilt",
+        "scene_hint_touch": "Two fingers to move, zoom and rotate · Three to tilt",
+        "scene_fingers": "Use two fingers to move the map",
         "cue_explore": "Scroll to explore the map",
         "cue_next": "Next: {section}",
         "scene_play": "Play the animation",
@@ -135,7 +136,8 @@ UI = {
         "scene_data": "Données cartographiques : © les contributeurs d'OpenStreetMap, IGN BD TOPO®.",
         "scene_map": "Carte 3D de Lorient avec les tournées de véhicules. Glisser ou flèches du clavier pour se déplacer, clic droit pour faire tourner et incliner.",
         "scene_hint": "Glisser pour déplacer · Clic droit pour tourner · Ctrl + molette pour zoomer",
-        "scene_hint_touch": "Pincer pour zoomer · Deux doigts pour tourner et incliner",
+        "scene_hint_touch": "Deux doigts pour déplacer, zoomer et tourner · Trois pour incliner",
+        "scene_fingers": "Utilisez deux doigts pour déplacer la carte",
         "cue_explore": "Faites défiler pour explorer la carte",
         "cue_next": "Suite : {section}",
         "scene_play": "Lancer l'animation",
@@ -451,6 +453,7 @@ def render_scene(lang, root):
     }
     labels = {
         "map": t["scene_map"],
+        "fingers": t["scene_fingers"],
         "play": t["scene_play"],
         "pause": t["scene_pause"],
         "depot": t["scene_depot"],

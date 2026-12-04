@@ -2059,6 +2059,8 @@
       dragRotate: false,
       boxZoom: false,
       fadeDuration: 0,
+      // Le rappel affiché quand un seul doigt glisse sur la carte (voir les commandes tactiles, dans start).
+      locale: { "CooperativeGesturesHandler.MobileHelpText": labels.fingers },
     });
     map.on("styleimagemissing", (event) => {
       if (event.id === "depot-star" && !map.hasImage("depot-star")) {
@@ -2260,6 +2262,7 @@
       blend: null, // retour progressif de la caméra vers son programme
       drawn: null,
       vehicles: 0,
+      fingers: 0, // nombre de doigts posés sur la carte
     };
 
     /* Le camion que la caméra suit, ou le dernier vers lequel elle est descendue. */
@@ -2403,7 +2406,7 @@
           state.lap += 1;
           plan = stage(state.lap);
         }
-        if (!state.auto && now > state.resumeAt && !drag && !map.isMoving()) resumeCamera(now);
+        if (!state.auto && now > state.resumeAt && !drag && state.fingers < 2 && !map.isMoving()) resumeCamera(now);
         if (state.auto) {
           state.bearing += (ORBIT * delta) / 1000;
           moveCamera(now);
@@ -2439,7 +2442,7 @@
     host.querySelector(".scene-controls").prepend(button);
     setPlaying(state.playing);
 
-    // La caméra s'efface dès que le visiteur agit sur la carte : pincement, clavier, boutons de zoom.
+    // La caméra s'efface dès que le visiteur agit sur la carte : geste à deux doigts, clavier, boutons de zoom.
     // (Les déplacements que ce script commande lui-même n'ont pas d'événement d'origine.)
     map.on("movestart", (event) => {
       if (event.originalEvent) takeOver();
@@ -2492,6 +2495,39 @@
     };
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", release);
+
+    // Au doigt, la carte suit la règle des cartes insérées dans une page : un doigt fait défiler la
+    // page, deux doigts déplacent la carte, la rapprochent et la font tourner, trois l'inclinent.
+    // MapLibre s'en charge (« cooperativeGestures »), à partir du premier doigt posé sur la carte :
+    // tant qu'elle n'est manipulée qu'à la souris, rien ne change pour elle.
+    canvas.addEventListener(
+      "touchstart",
+      () => {
+        map.cooperativeGestures.enable();
+        map.dragPan.enable();
+      },
+      { once: true, passive: true },
+    );
+    // Le programme de la caméra replace la carte à chaque image, ce qui interrompt tout geste en
+    // cours avant qu'il ait pris. La caméra s'efface donc dès que deux doigts sont posés, et ne
+    // reprend pas son programme tant qu'ils le restent.
+    const touching = (event) => {
+      state.fingers = event.touches.length;
+      if (state.fingers > 1) takeOver();
+    };
+    for (const type of ["touchstart", "touchend", "touchcancel"]) {
+      canvas.addEventListener(type, touching, { passive: true });
+    }
+    // Un seul doigt glisse sur la carte : la page défile, et un rappel dit qu'il en faut deux pour
+    // déplacer la carte. MapLibre l'affiche de lui-même quand la carte est au repos ; pendant
+    // l'animation, la caméra interrompt aussi ce geste-là, et c'est ici qu'il est demandé.
+    canvas.addEventListener(
+      "touchmove",
+      (event) => {
+        if (event.touches.length === 1) map.cooperativeGestures.notifyGestureBlocked("touch_pan", event);
+      },
+      { passive: true },
+    );
 
     // Infobulle d'un client ou du dépôt.
     const tip = document.createElement("div");
