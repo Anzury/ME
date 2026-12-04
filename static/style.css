@@ -1,8 +1,8 @@
 /* Feuille de style unique du site.
-   La palette : un fond crème ou bleu nuit, et quatre familles d'accents vifs, chacune en deux tons
-   (violet et rose, bleu, vert et citron vert, rouge et corail). Chaque couleur est définie une seule
-   fois, en clair puis en sombre, avec light-dark(). Les noms des accents (--cyan, --amber, --coral)
-   viennent de la palette d'origine : ils désignent un emplacement, pas une teinte.
+   La palette est terreuse : un fond crème ou noir olive, et quatre familles d'accents, chacune
+   en deux tons (olive, ocre et jaune, vert et menthe, rouille et orange). Chaque couleur est définie
+   une seule fois, en clair puis en sombre, avec light-dark(). Les noms des accents (--cyan,
+   --amber, --coral) viennent de la palette précédente : ils désignent un emplacement, pas une teinte.
 
    Espacements et interlignes suivent une grille, pour que les écarts se répondent d'un bloc à l'autre
    (1rem = 16 px) :
@@ -26,64 +26,59 @@
 
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f6f6e7, #0f1b28);
-  --surface: light-dark(#fbfbf4, #172536);
-  --text: light-dark(#0f1b28, #f6f6e7);
-  --muted: light-dark(#60686b, #9aa1a3);
-  --line: light-dark(rgba(15, 27, 40, 0.15), rgba(246, 246, 231, 0.14));
-  /* Les accents : violet et rose (liens, intitulé au-dessus du nom), bleu, vert et citron vert,
-     rouge et corail. */
-  --accent: light-dark(#ad40b6, #ea9df1);
-  --cyan: light-dark(#2b7595, #7fd1f4);
-  --green: light-dark(#5f7537, #d1f68c);
-  --amber: light-dark(#c54032, #f77768);
-  --coral: var(--accent);
-  --accent-soft: light-dark(rgba(173, 64, 182, 0.11), rgba(234, 157, 241, 0.15));
-  --cyan-soft: light-dark(rgba(43, 117, 149, 0.12), rgba(127, 209, 244, 0.14));
-  --green-soft: light-dark(rgba(95, 117, 55, 0.14), rgba(209, 246, 140, 0.13));
-  --amber-soft: light-dark(rgba(197, 64, 50, 0.12), rgba(247, 119, 104, 0.16));
-  --edge: light-dark(rgba(173, 64, 182, 0.24), rgba(234, 157, 241, 0.28));
-  --shadow: light-dark(rgba(15, 27, 40, 0.15), rgba(0, 0, 0, 0.55));
-  --panel: light-dark(rgba(251, 251, 244, 0.94), rgba(21, 34, 50, 0.92));
-  /* Les boutons sont pleins, en dégradé : le premier du rose au corail, les autres du bleu au
-     citron vert. Leur texte est bleu nuit dans les deux thèmes. */
-  --button: linear-gradient(90deg, #ea9df1, #f77768);
-  --button-alt: linear-gradient(90deg, #7fd1f4, #d1f68c);
-  --button-text: #0f1b28;
+  --bg: light-dark(#eaedd3, #262620);
+  --surface: light-dark(#f3f5e7, #32322b);
+  --text: light-dark(#262620, #eaedd3);
+  --muted: light-dark(#6b6c5f, #a5a794);
+  --line: light-dark(rgba(38, 38, 32, 0.16), rgba(234, 237, 211, 0.14));
+  /* Les accents : olive (liens, bouton principal), ocre et jaune (le nom), vert et menthe, rouille
+     et orange, puis la couleur de l'intitulé au-dessus du nom. */
+  --accent: light-dark(#5b5817, #a09c3a);
+  --cyan: light-dark(#8a6310, #ecd96d);
+  --green: light-dark(#397256, #a5e5c5);
+  --amber: light-dark(#a75219, #dc8245);
+  --coral: light-dark(#397256, #d27333);
+  --accent-soft: light-dark(rgba(91, 88, 23, 0.12), rgba(160, 156, 58, 0.18));
+  --cyan-soft: light-dark(rgba(138, 99, 16, 0.13), rgba(236, 217, 109, 0.14));
+  --green-soft: light-dark(rgba(57, 114, 86, 0.13), rgba(165, 229, 197, 0.14));
+  --amber-soft: light-dark(rgba(167, 82, 25, 0.13), rgba(220, 130, 69, 0.17));
+  --edge: light-dark(rgba(91, 88, 23, 0.26), rgba(160, 156, 58, 0.32));
+  --shadow: light-dark(rgba(38, 38, 32, 0.16), rgba(0, 0, 0, 0.55));
+  --panel: light-dark(rgba(243, 245, 231, 0.94), rgba(44, 44, 37, 0.92));
 
   /* Couleurs des tournées : les tons de la palette et quelques intermédiaires, foncés sur fond
      clair, clairs sur fond sombre. */
-  --route-0: light-dark(#c54032, #f77768);
-  --route-1: light-dark(#2b7595, #7fd1f4);
-  --route-2: light-dark(#5f7537, #d1f68c);
-  --route-3: light-dark(#ad40b6, #ea9df1);
-  --route-4: light-dark(#9a7a14, #f7d98a);
-  --route-5: light-dark(#6a4fc0, #b9a6f5);
-  --route-6: light-dark(#1f8a6d, #8fe3c0);
-  --route-7: light-dark(#d9663a, #f9a98a);
-  --route-8: light-dark(#3f62b5, #a8c4f7);
-  --route-9: light-dark(#0f1b28, #f6f6e7);
-  --route-10: light-dark(#b5357c, #e06aa8);
-  --route-11: light-dark(#3f8f2f, #9ad06b);
+  --route-0: light-dark(#a75219, #d27333);
+  --route-1: light-dark(#397256, #a5e5c5);
+  --route-2: light-dark(#8a6310, #ecd96d);
+  --route-3: light-dark(#5b5817, #aca83f);
+  --route-4: light-dark(#262620, #eaedd3);
+  --route-5: light-dark(#2a8a66, #5fa585);
+  --route-6: light-dark(#d27333, #e7a67c);
+  --route-7: light-dark(#938f33, #c9a03a);
+  --route-8: light-dark(#6f7f1e, #c3d07a);
+  --route-9: light-dark(#1f5a45, #7fcfae);
+  --route-10: light-dark(#7a3a10, #b3602a);
+  --route-11: light-dark(#b08a1e, #f3e9a6);
 
   /* Couleurs de la carte de Lorient, lues aussi par static/map.js. */
-  --map-land: light-dark(#fbfbf0, #142233);
-  --map-water: light-dark(#cfe6f1, #0a141f);
-  --map-green: light-dark(#dcebc0, #16302e);
-  --map-road: light-dark(#e6e6d4, #24354b);
-  --map-rail: light-dark(#d6d6c4, #2b3d55);
-  --map-building-low: light-dark(#ffffff, #223349);
-  --map-building-high: light-dark(#c9d9e6, #5b7fa6);
-  --map-depot: var(--amber);
+  --map-land: light-dark(#f1f3df, #2b2b24);
+  --map-water: light-dark(#cbe3d6, #1c2d28);
+  --map-green: light-dark(#d9e0b6, #2e3a27);
+  --map-road: light-dark(#dadcc2, #3d3d33);
+  --map-rail: light-dark(#cdd0b6, #47473b);
+  --map-building-low: light-dark(#fbfcf2, #45453a);
+  --map-building-high: light-dark(#cbc78f, #86834a);
+  --map-depot: light-dark(#a75219, #d27333);
   /* Les camions : plateau et ridelles, châssis et pneus, vitres, phares. Leur cabine et leurs
      caisses prennent la couleur de la tournée, leurs feux arrière celle du dépôt. */
-  --map-vehicle: light-dark(#fbfbf2, #ffffff);
-  --map-vehicle-dark: light-dark(#1d2b3c, #091019);
-  --map-vehicle-glass: light-dark(#3b566e, #1c3348);
+  --map-vehicle: light-dark(#f6f7ea, #f7f8ea);
+  --map-vehicle-dark: light-dark(#34342c, #14140f);
+  --map-vehicle-glass: light-dark(#4a5c50, #2a3a32);
   --map-vehicle-light: #fff2c2;
   /* Les fenêtres des bâtiments vus de près : éteintes, puis éclairées (thème sombre seulement). */
-  --map-window: light-dark(#8fa6b8, #0a121c);
-  --map-window-lit: #ffd9a0;
+  --map-window: light-dark(#93a089, #17170f);
+  --map-window-lit: #f5d98b;
 
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -315,7 +310,7 @@ h1 {
   line-height: 1.1;
   letter-spacing: -0.02em;
 }
-.grad { color: inherit; }
+.grad { color: var(--cyan); }
 
 .where {
   margin-top: 0.25rem;
@@ -329,7 +324,7 @@ h1 {
   line-height: 1.3;
 }
 
-/* Liens de profil : des boutons pleins, en dégradé ; le premier, celui du contact, a le sien. */
+/* Liens de profil : des boutons au contour fin ; le premier, celui du contact, porte l'accent. */
 .profile-links {
   display: flex;
   flex-wrap: wrap;
@@ -339,15 +334,24 @@ h1 {
 .profile-links a {
   display: inline-block;
   padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--button-alt);
-  color: var(--button-text);
+  color: var(--text);
   font-size: 0.875rem;
   font-weight: 500;
   text-decoration: none;
 }
-.profile-links a:hover { filter: brightness(1.08); }
-.profile-links li:first-child a { background: var(--button); }
+.profile-links a:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.profile-links li:first-child a {
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.profile-links li:first-child a:hover {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent);
+}
 
 .stats {
   display: flex;

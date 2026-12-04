@@ -2,7 +2,7 @@
 
 Une page par langue (anglais à la racine, français dans `/fr/`) qui présente le parcours, les axes de recherche, les publications et les projets. Le site est entièrement statique et se construit avec Python seul, sans rien installer.
 
-La mise en page et la police viennent de l'habillage « Nocturne » du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/). La palette est propre à ce site : un fond crème ou bleu nuit, des accents rose, corail, bleu ciel et citron vert, et des boutons en dégradé. L'en-tête occupe tout l'écran : la présentation est posée sur une carte 3D de Lorient où se joue une solution de tournées, et s'efface quand la page défile pour laisser la carte au premier plan.
+La mise en page et la police viennent de l'habillage « Nocturne » du site [MAMUT-routing](https://mamut-routing.univ-ubs.fr/). La palette est propre à ce site : un fond crème ou noir olive, et des accents en quatre familles (olive, ocre et jaune, vert et menthe, rouille et orange). L'en-tête occupe tout l'écran : la présentation est posée sur une carte 3D de Lorient où se joue une solution de tournées, et s'efface quand la page défile pour laisser la carte au premier plan.
 
 ## Modifier le contenu
 
