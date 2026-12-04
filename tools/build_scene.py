@@ -1,0 +1,669 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["shapely>=2.0"]
+# ///
+"""Construit la scène 3D de l'en-tête : une instance CVRP de Lorient, sa solution et la ville autour.
+
+    uv run tools/build_scene.py --mamut-root ~/code/MAMUT-routing
+
+L'instance est générée et résolue avec MAMUT-routing-tools (`mamut-tools generate single`, puis
+`mamut-tools solve`), et les tournées suivent les rues grâce à son moteur de graphe routier. La ville
+vient de deux sources ouvertes : les bâtiments et leurs hauteurs de la BD TOPO de l'IGN, le trait de
+côte, l'eau, les espaces verts, les rues et les voies ferrées d'OpenStreetMap.
+
+Le résultat tient en deux fichiers, à committer :
+
+    static/scene/lorient.json   l'instance, les clients, les tournées et le dessin de repli
+    static/scene/lorient.bin    la géométrie (bâtiments, eau, rues, tracé des tournées), compressée
+
+Ce script ne sert qu'à régénérer la scène : le site lui-même se construit sans lui (voir build.py).
+Les téléchargements sont gardés dans .cache/scene/ ; supprimer ce dossier force à tout reprendre.
+"""
+
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+import zlib
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "static" / "scene"
+CACHE = ROOT / ".cache" / "scene"
+
+# L'instance : ces paramètres sont ceux de `mamut-tools generate single` et `mamut-tools solve`.
+INSTANCE = {
+    "city": "Lorient",
+    "n": 100,
+    "method": "poi_categories",  # clients placés sur de vrais commerces et écoles d'OpenStreetMap
+    "seed": 56,
+    "avg_route_size": 3,
+    "depot_mode": "center",
+    "metric": "fastest",  # coût d'un arc : le temps de trajet, en secondes
+    "solver_seed": 1,
+    "time_limit_s": 30,
+}
+
+# L'emprise des données téléchargées : la commune de Lorient et un peu plus d'un kilomètre autour.
+# La scène elle-même est un disque découpé dans cette emprise, autour de la solution (voir scene_disc).
+SCENE = {"south": 47.712, "west": -3.428, "north": 47.787, "east": -3.330}
+UNIT = 0.5  # pas de la grille sur laquelle les coordonnées sont arrondies, en mètres
+EARTH_RADIUS = 6371008.8
+LON0 = (SCENE["west"] + SCENE["east"]) / 2
+LAT0 = (SCENE["south"] + SCENE["north"]) / 2
+KX = math.radians(1) * EARTH_RADIUS * math.cos(math.radians(LAT0))
+KY = math.radians(1) * EARTH_RADIUS
+
+USER_AGENT = "scene-builder/1.0"
+OVERPASS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
+BBOX = f"{SCENE['south']},{SCENE['west']},{SCENE['north']},{SCENE['east']}"
+QUERY_BASE = f"""[out:json][timeout:180][bbox:{BBOX}];
+(
+  way["natural"="coastline"];
+  way["natural"~"^(water|wood|scrub)$"];
+  relation["natural"~"^(water|wood)$"];
+  way["waterway"~"^(riverbank|dock)$"];
+  relation["waterway"~"^(riverbank|dock)$"];
+  way["leisure"~"^(park|garden|pitch|golf_course)$"];
+  relation["leisure"~"^(park|garden)$"];
+  way["landuse"~"^(forest|grass|meadow|recreation_ground|village_green|cemetery|basin)$"];
+  relation["landuse"~"^(forest|grass|meadow|basin)$"];
+  way["man_made"~"^(pier|breakwater|groyne)$"];
+  way["railway"="rail"];
+);
+out geom qt;
+"""
+ROAD_CLASSES = {
+    # 0 : grands axes, 1 : rues, 2 : dessertes et voies piétonnes
+    **dict.fromkeys(("motorway", "trunk", "primary", "secondary"), 0),
+    **dict.fromkeys(("motorway_link", "trunk_link", "primary_link", "secondary_link"), 0),
+    **dict.fromkeys(("tertiary", "tertiary_link", "unclassified", "residential", "living_street"), 1),
+    **dict.fromkeys(("service", "pedestrian"), 2),
+}
+QUERY_ROADS = f"""[out:json][timeout:180][bbox:{BBOX}];
+way["highway"~"^({"|".join(ROAD_CLASSES)})$"];
+out geom qt;
+"""
+BDTOPO = "https://data.geopf.fr/wfs/ows"
+
+
+# ── Étape 1 : l'instance et sa solution (exécutée par le Python de MAMUT-routing) ────────────
+
+
+def stage_instance(mamut_root, out_path, resolve):
+    """Génère l'instance, la résout et trace chaque arc de la solution sur le graphe routier."""
+    from mamut_routing_tools.geometry.materialize import (
+        candidate_route_segment,
+        graph_node_maps,
+        node_coordinates_map,
+    )
+    from mamut_routing_tools.roadgraph.build import road_graph_candidates
+
+    tools = Path(sys.executable).with_name("mamut-tools")
+    osm_path = mamut_root / "osmdata" / f"{INSTANCE['city']}.osm"
+    workspace = CACHE / "workspace"
+
+    def run(*command):
+        result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
+        if result.returncode != 0:
+            sys.exit(f"{' '.join(str(part) for part in command)}\n{result.stderr}")
+        return result.stdout
+
+    generated = json.loads(
+        run(
+            tools, "generate", "single", INSTANCE["city"],
+            "--n", INSTANCE["n"], "--method", INSTANCE["method"], "--seed", INSTANCE["seed"],
+            "--avg-route-size", INSTANCE["avg_route_size"], "--depot-mode", INSTANCE["depot_mode"],
+            "--osm-path", osm_path, "--output-dir", workspace,
+        )
+    )  # fmt: skip
+    folder = Path(generated["folder"])
+    meta = json.loads((folder / generated["files"]["meta"]).read_text(encoding="utf-8"))
+    metric = INSTANCE["metric"]
+    instance_path = folder / generated["files"]["vrp_json"][metric]
+    instance = json.loads(instance_path.read_text(encoding="utf-8"))
+
+    # La solution est gardée : un solveur limité en temps ne redonne pas forcément la même.
+    solution_path = CACHE / f"{generated['base_name']}.{metric}.solution.json"
+    if resolve or not solution_path.exists():
+        solution_path.write_text(
+            run(
+                tools, "solve", instance_path,
+                "--time-limit-s", INSTANCE["time_limit_s"], "--seed", INSTANCE["solver_seed"],
+            ),
+            encoding="utf-8",
+        )  # fmt: skip
+    solution = json.loads(solution_path.read_text(encoding="utf-8"))
+    if not solution.get("ok") or solution.get("validation") != "valid":
+        sys.exit(f"La solution n'a pas été validée par le vérificateur : {solution_path}")
+
+    # Les tournées du solveur numérotent le dépôt 0 et les clients 1..n ; les métadonnées, elles,
+    # numérotent les nœuds à partir de 1.
+    ordered = sorted(meta["nodes"], key=lambda node: int(node["instance_node_id"]))
+    lonlat = node_coordinates_map(meta)
+    options = meta.get("map_options") or {}
+    candidates = [
+        (graph, *graph_node_maps(graph, lonlat))
+        for graph in road_graph_candidates(
+            osm_path,
+            only_intersections=bool(options.get("only_intersections", True)),
+            trim_to_connected=bool(options.get("trim_to_connected_graph", True)),
+        )
+    ]
+    road_cache = (meta.get("road_cache") or {}).get(metric) or {}
+
+    def arc(a, b):
+        """Le tracé de l'arc a -> b le long des rues, et s'il a fallu se rabattre sur une ligne droite."""
+        cached = road_cache.get(f"{a['graph_vertex_id']}_{b['graph_vertex_id']}")
+        if cached:
+            return [[float(x), float(y)] for x, y in cached], False
+        ida, idb = int(a["instance_node_id"]), int(b["instance_node_id"])
+        segment = candidate_route_segment(candidates, ida, idb, lonlat[ida], lonlat[idb], metric)
+        if segment is not None:
+            return segment, False
+        return [lonlat[ida], lonlat[idb]], True
+
+    routes, straight = [], 0
+    for stops in solution["routes"]:
+        sequence = [ordered[0], *(ordered[stop] for stop in stops), ordered[0]]
+        arcs = []
+        for a, b in zip(sequence, sequence[1:]):
+            line, fallback = arc(a, b)
+            straight += fallback
+            arcs.append(line)
+        routes.append({"stops": stops, "load": sum(int(ordered[stop]["demand"]) for stop in stops), "arcs": arcs})
+
+    report = solution.get("metadata", {}).get("bks_metadata", {})
+    payload = {
+        "name": generated["base_name"],
+        "tools": run(tools, "--version").split("(")[0].strip(),
+        "solver": f"PyVRP {report.get('solver_version', '')}".strip(),
+        "cost": solution["cost"],
+        "capacity": int(instance["vehicle_capacity"]),
+        "straight_arcs": straight,
+        "nodes": [
+            {
+                "lon": float(node["poi_lon"]),
+                "lat": float(node["poi_lat"]),
+                "demand": int(node["demand"]),
+                "category": node.get("poi_category") or "",
+                "name": node.get("poi_name") or "",
+            }
+            for node in ordered
+        ],
+        "routes": routes,
+    }
+    out_path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+# ── Étape 2 : la ville ───────────────────────────────────────────────────────────────────
+
+
+def cached(name, fetch):
+    """Renvoie le JSON du fichier de cache `name`, après l'avoir téléchargé s'il manque."""
+    path = CACHE / name
+    if not path.exists():
+        print(f"Téléchargement de {name}…", file=sys.stderr)
+        path.write_text(json.dumps(fetch()), encoding="utf-8")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fetch_overpass(query):
+    """Interroge Overpass, en changeant de serveur et en patientant quand ils sont saturés."""
+    for attempt in range(8):
+        for url in OVERPASS:
+            request = urllib.request.Request(
+                url, data=query.encode(), headers={"User-Agent": USER_AGENT, "Content-Type": "text/plain; charset=utf-8"}
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=400) as response:
+                    return json.load(response)
+            except (OSError, ValueError) as error:
+                print(f"  {url} : {error}", file=sys.stderr)
+        time.sleep(10 * (attempt + 1))
+    sys.exit("Aucun serveur Overpass n'a répondu.")
+
+
+def fetch_bdtopo():
+    """Télécharge les bâtiments de la BD TOPO (IGN) sur l'emprise, page par page."""
+    features, start, page = [], 0, 5000
+    while True:
+        query = urllib.parse.urlencode(
+            {
+                "SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature",
+                "TYPENAMES": "BDTOPO_V3:batiment", "OUTPUTFORMAT": "application/json",
+                "SRSNAME": "EPSG:4326", "BBOX": f"{BBOX},urn:ogc:def:crs:EPSG::4326",
+                "SORTBY": "cleabs", "COUNT": page, "STARTINDEX": start,
+            }
+        )  # fmt: skip
+        request = urllib.request.Request(f"{BDTOPO}?{query}", headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(request, timeout=180) as response:
+            got = json.load(response)["features"]
+        features += [
+            {"properties": {key: f["properties"].get(key) for key in ("hauteur", "nombre_d_etages", "construction_legere")},
+             "geometry": f["geometry"]}
+            for f in got
+        ]  # fmt: skip
+        if len(got) < page:
+            return {"features": features}
+        start += page
+
+
+def xy(lon, lat):
+    """Longitude et latitude -> mètres dans un repère local centré sur la scène."""
+    return ((lon - LON0) * KX, (lat - LAT0) * KY)
+
+
+def lonlat(x, y):
+    return (LON0 + x / KX, LAT0 + y / KY)
+
+
+def way_points(element):
+    return [xy(point["lon"], point["lat"]) for point in element.get("geometry", [])]
+
+
+def osm_polygon(element):
+    """Le polygone d'un chemin fermé ou d'une relation multipolygone d'OpenStreetMap (ou None)."""
+    from shapely import make_valid
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize, unary_union
+
+    if element["type"] == "way":
+        points = way_points(element)
+        if len(points) < 4 or points[0] != points[-1]:
+            return None
+        return make_valid(Polygon(points))
+    rings = {"outer": [], "inner": []}
+    for member in element.get("members", []):
+        points = way_points(member)
+        if member["type"] == "way" and len(points) >= 2:
+            rings["inner" if member.get("role") == "inner" else "outer"].append(LineString(points))
+    if not rings["outer"]:
+        return None
+    outer = unary_union(list(polygonize(unary_union(rings["outer"]))))
+    if rings["inner"]:
+        outer = outer.difference(unary_union(list(polygonize(unary_union(rings["inner"])))))
+    return outer
+
+
+def polygons_of(geometry):
+    """Les polygones simples contenus dans une géométrie quelconque."""
+    if geometry is None or geometry.is_empty:
+        return []
+    if geometry.geom_type == "Polygon":
+        return [geometry]
+    if geometry.geom_type in ("MultiPolygon", "GeometryCollection"):
+        return [polygon for part in geometry.geoms for polygon in polygons_of(part)]
+    return []
+
+
+def lines_of(geometry):
+    if geometry is None or geometry.is_empty:
+        return []
+    if geometry.geom_type == "LineString":
+        return [geometry]
+    if geometry.geom_type in ("MultiLineString", "GeometryCollection"):
+        return [line for part in geometry.geoms for line in lines_of(part)]
+    return []
+
+
+def sea(coastlines, frame):
+    """La mer à l'intérieur du cadre, à partir du trait de côte d'OpenStreetMap.
+
+    Le trait de côte et le bord du cadre découpent le cadre en faces. OpenStreetMap trace la côte
+    avec la terre à gauche et l'eau à droite : une face est de la mer quand elle se trouve à droite
+    des segments de côte qui la bordent.
+    """
+    import numpy as np
+    from shapely import contains_xy
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize, unary_union
+
+    if not coastlines:
+        return []
+    lines = [LineString(points) for points in coastlines]
+    faces = polygonize(unary_union([unary_union(lines).intersection(frame), frame.boundary]))
+    right, left = [], []
+    for points in coastlines:
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            length = math.hypot(bx - ax, by - ay)
+            if length < 2:
+                continue
+            mx, my, nx, ny = (ax + bx) / 2, (ay + by) / 2, (by - ay) / length, -(bx - ax) / length
+            right.append((mx + nx, my + ny))
+            left.append((mx - nx, my - ny))
+    right, left = np.array(right), np.array(left)
+    return [
+        face
+        for face in faces
+        if contains_xy(face, right[:, 0], right[:, 1]).sum() > contains_xy(face, left[:, 0], left[:, 1]).sum()
+    ]
+
+
+def grid(points):
+    """Arrondit des points sur la grille et retire les doublons consécutifs."""
+    out = []
+    for x, y in points:
+        point = (round(x / UNIT), round(y / UNIT))
+        if not out or out[-1] != point:
+            out.append(point)
+    return out
+
+
+def ring_parts(polygon):
+    """Les anneaux d'un polygone (contour puis trous) sur la grille, sans leur point de fermeture."""
+    parts = []
+    for ring in (polygon.exterior, *polygon.interiors):
+        points = grid(ring.coords)
+        if len(points) > 1 and points[0] == points[-1]:
+            points.pop()
+        if len(points) >= 3:
+            parts.append(points)
+        elif not parts:
+            return []  # contour dégénéré : le polygone entier est abandonné
+    return parts
+
+
+def polygon_layer(polygons, tolerance, min_area, attr=0):
+    features = []
+    for polygon in polygons:
+        for simple in polygons_of(polygon.simplify(tolerance)):
+            if simple.area >= min_area and (parts := ring_parts(simple)):
+                features.append((attr, parts))
+    return features
+
+
+def line_layer(lines, tolerance, attr=0):
+    features = []
+    for line in lines:
+        points = grid(line.simplify(tolerance).coords)
+        if len(points) >= 2:
+            features.append((attr, [points]))
+    return features
+
+
+def morton(feature):
+    """Clé de tri qui range côte à côte les objets voisins : les écarts à encoder restent petits."""
+    x, y = feature[1][0][0]
+    x, y, key = x + 32768, y + 32768, 0
+    for bit in range(16):
+        key |= ((x >> bit) & 1) << (2 * bit) | ((y >> bit) & 1) << (2 * bit + 1)
+    return key
+
+
+def pack(layers):
+    """Sérialise les couches : des entiers de longueur variable, chaque point codé par son écart au précédent.
+
+    Format, pour chaque couche dans l'ordre : nombre d'objets, puis par objet un attribut (hauteur,
+    classe de rue ou numéro de tournée), le nombre de parties (anneaux ou tronçons) et, par partie,
+    son nombre de points suivi des écarts en x et en y. static/map.js lit ce format.
+    """
+    out = bytearray(b"LSC1")
+
+    def uint(value):
+        while value >= 0x80:
+            out.append((value & 0x7F) | 0x80)
+            value >>= 7
+        out.append(value)
+
+    def sint(value):
+        uint(value * 2 if value >= 0 else -value * 2 - 1)
+
+    for features in layers:
+        uint(len(features))
+        cx = cy = 0
+        for attr, parts in features:
+            uint(attr)
+            uint(len(parts))
+            for points in parts:
+                uint(len(points))
+                for x, y in points:
+                    sint(x - cx)
+                    sint(y - cy)
+                    cx, cy = x, y
+    return bytes(out)
+
+
+def scene_disc(instance, margin=300):
+    """Le socle de la maquette : le plus petit disque qui contient toute la solution, plus une marge en mètres."""
+    from shapely.geometry import Point
+
+    points = [xy(lon, lat) for route in instance["routes"] for arc in route["arcs"] for lon, lat in arc]
+    # Plus petit cercle englobant, par approximations successives (Bădoiu et Clarkson) : le centre
+    # fait à chaque tour un pas, de plus en plus court, vers le point qui en est le plus éloigné.
+    cx, cy = points[0]
+    for step in range(1, 2000):
+        fx, fy = max(points, key=lambda point: math.hypot(point[0] - cx, point[1] - cy))
+        cx, cy = cx + (fx - cx) / (step + 1), cy + (fy - cy) / (step + 1)
+    radius = max(math.hypot(x - cx, y - cy) for x, y in points) + margin
+    (west, south), (east, north) = xy(SCENE["west"], SCENE["south"]), xy(SCENE["east"], SCENE["north"])
+    if min(cx - west, east - cx, cy - south, north - cy) < radius:
+        sys.exit("Le disque de la scène déborde de l'emprise téléchargée : agrandir SCENE.")
+    return Point(cx, cy).buffer(radius, quad_segs=48), (cx, cy), radius
+
+
+def build_city(disc):
+    """Lit les données ouvertes et renvoie les couches de la ville, plus l'eau pour le dessin de repli."""
+    from shapely.geometry import LineString, Polygon, box
+    from shapely.ops import linemerge, unary_union
+    from shapely.prepared import prep
+
+    base = cached("osm-base.json", lambda: fetch_overpass(QUERY_BASE))["elements"]
+    roads = cached("osm-roads.json", lambda: fetch_overpass(QUERY_ROADS))["elements"]
+    buildings = cached("bdtopo-batiment.json", fetch_bdtopo)["features"]
+
+    (west, south), (east, north) = xy(SCENE["west"], SCENE["south"]), xy(SCENE["east"], SCENE["north"])
+    frame = box(west, south, east, north)  # la mer se calcule sur toute l'emprise, puis tout est découpé au disque
+    inside = prep(disc)
+
+    water, green, pier_areas, pier_lines, rails, coast = [], [], [], [], [], []
+    for element in base:
+        tags = element.get("tags", {})
+        if tags.get("natural") == "coastline":
+            coast.append(way_points(element))
+        elif tags.get("railway") == "rail":
+            if tags.get("tunnel") != "yes" and len(points := way_points(element)) >= 2:
+                rails.append(LineString(points))
+        elif "man_made" in tags:
+            polygon = osm_polygon(element) if tags.get("area") != "no" else None
+            if polygon is not None and polygon.area > 30:
+                pier_areas.append(polygon)
+            elif len(points := way_points(element)) >= 2:
+                pier_lines.append(LineString(points))
+        elif (polygon := osm_polygon(element)) is not None:
+            wet = tags.get("natural") == "water" or "waterway" in tags or tags.get("landuse") == "basin"
+            (water if wet else green).append(polygon)
+
+    water = unary_union([*sea(coast, frame), *water]).intersection(disc)
+    green = unary_union(green).intersection(disc).difference(water)
+    pier_areas = unary_union(pier_areas).intersection(disc)
+
+    by_class = {0: [], 1: [], 2: []}
+    for element in roads:
+        tags = element["tags"]
+        if tags.get("tunnel") == "yes" or len(points := way_points(element)) < 2:
+            continue
+        by_class[ROAD_CLASSES[tags["highway"]]].append(LineString(points))
+    road_features = []
+    for road_class, lines in by_class.items():
+        merged = lines_of(linemerge(lines).intersection(disc))
+        road_features += line_layer(merged, 1.0, road_class)
+
+    building_features = []
+    for feature in buildings:
+        properties = feature["properties"]
+        height = properties.get("hauteur") or 3.0 * (properties.get("nombre_d_etages") or 1)
+        if properties.get("construction_legere"):
+            height = min(height, 4.0)
+        attr = max(2, min(255, round(height * 2)))  # hauteur par pas de 50 cm
+        for rings in feature["geometry"]["coordinates"]:
+            shell, *holes = ([xy(point[0], point[1]) for point in ring] for ring in rings)
+            polygon = Polygon(shell, holes)
+            if not polygon.is_valid:
+                polygon = polygon.buffer(0)
+            if polygon.is_empty or not inside.contains(polygon.centroid):
+                continue
+            building_features += polygon_layer([polygon], 0.4, 12, attr)
+    building_features.sort(key=morton)
+
+    layers = [
+        polygon_layer([disc], 0, 0),
+        polygon_layer(polygons_of(water), 1.5, 150),
+        polygon_layer(polygons_of(green), 2.5, 500),
+        polygon_layer(polygons_of(pier_areas), 0.5, 30),
+        line_layer(lines_of(linemerge(pier_lines).intersection(disc)), 0.5),
+        line_layer(lines_of(linemerge(rails).intersection(disc)), 1.0),
+        sorted(road_features, key=morton),
+        building_features,
+    ]
+    return layers, water
+
+
+# ── Étape 3 : les tournées et le dessin de repli ─────────────────────────────────────────
+
+
+def build_routes(instance):
+    """La couche des tournées (une partie par arc) et la longueur de chaque tournée en mètres."""
+    from shapely.geometry import LineString
+
+    features, lengths = [], []
+    for index, route in enumerate(instance["routes"]):
+        parts, length = [], 0.0
+        for arc in route["arcs"]:
+            line = LineString([xy(lon, lat) for lon, lat in arc])
+            length += line.length
+            parts.append(grid(line.simplify(1.0).coords))
+        features.append((index, parts))
+        lengths.append(length)
+    return features, lengths
+
+
+def build_poster(instance, water, centre, radius, size=1000, margin=20):
+    """Le dessin de repli : la maquette vue de dessus, en coordonnées d'un SVG carré de côté `size`.
+
+    Il s'affiche tant que la carte 3D n'est pas chargée, et la remplace sans JavaScript ou sans WebGL.
+    """
+    from shapely.geometry import LineString
+
+    (cx, cy), scale = centre, (size / 2 - margin) / radius
+
+    def to_svg(x, y):
+        return (round(size / 2 + (x - cx) * scale, 1), round(size / 2 - (y - cy) * scale, 1))
+
+    def path(points, close=False):
+        return "M" + "L".join(f"{x:g} {y:g}" for x, y in (to_svg(x, y) for x, y in points)) + ("Z" if close else "")
+
+    tolerance = 1.2 / scale  # un peu plus d'une unité du dessin
+    nodes = [xy(node["lon"], node["lat"]) for node in instance["nodes"]]
+    route_of = {stop: index for index, route in enumerate(instance["routes"]) for stop in route["stops"]}
+    return {
+        "size": size,
+        "radius": round(radius * scale, 1),
+        "water": "".join(
+            path(list(ring.coords)[:-1], close=True)
+            for polygon in polygons_of(water.simplify(tolerance))
+            if polygon.area * scale * scale > 12
+            for ring in (polygon.exterior, *polygon.interiors)
+        ),
+        "routes": [
+            path(LineString([xy(lon, lat) for arc in route["arcs"] for lon, lat in arc]).simplify(tolerance).coords)
+            for route in instance["routes"]
+        ],
+        "customers": [[*to_svg(*nodes[index]), route_of[index]] for index in range(1, len(nodes))],
+        "depot": list(to_svg(*nodes[0])),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Construit la scène 3D de l'en-tête dans static/scene/.")
+    parser.add_argument(
+        "--mamut-root",
+        type=Path,
+        default=os.environ.get("MAMUT_ROUTING_ROOT"),
+        help="dossier du dépôt MAMUT-routing, avec son environnement .venv (ou variable MAMUT_ROUTING_ROOT)",
+    )
+    parser.add_argument("--resolve", action="store_true", help="relance le solveur au lieu de reprendre la solution gardée")
+    parser.add_argument("--stage", choices=["instance"], help=argparse.SUPPRESS)
+    parser.add_argument("--out", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not args.mamut_root:
+        parser.error("indiquer le dépôt MAMUT-routing avec --mamut-root")
+    mamut_root = args.mamut_root.expanduser().resolve()
+    CACHE.mkdir(parents=True, exist_ok=True)
+
+    if args.stage == "instance":
+        stage_instance(mamut_root, args.out, args.resolve)
+        return
+
+    # L'instance se calcule avec le Python de MAMUT-routing, qui a mamut-routing-tools et PyVRP.
+    instance_path = CACHE / "instance.json"
+    command = [mamut_root / ".venv" / "bin" / "python", __file__, "--mamut-root", mamut_root]
+    command += ["--stage", "instance", "--out", instance_path, *(["--resolve"] if args.resolve else [])]
+    subprocess.run([str(part) for part in command], check=True)
+    instance = json.loads(instance_path.read_text(encoding="utf-8"))
+    if instance["straight_arcs"]:
+        print(f"Attention : {instance['straight_arcs']} arcs tracés en ligne droite, faute de chemin.", file=sys.stderr)
+
+    disc, centre, radius = scene_disc(instance)
+    layers, water = build_city(disc)
+    route_features, lengths = build_routes(instance)
+    packed = pack([*layers, route_features])
+    deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
+    compressed = deflate.compress(packed) + deflate.flush()
+
+    route_of = {stop: index for index, route in enumerate(instance["routes"]) for stop in route["stops"]}
+    nodes = instance["nodes"]
+    scene = {
+        "name": instance["name"],
+        "city": INSTANCE["city"],
+        "problem": "CVRP",
+        "metric": INSTANCE["metric"],
+        "customers": len(nodes) - 1,
+        "capacity": instance["capacity"],
+        "cost": instance["cost"],
+        "tools": instance["tools"],
+        "solver": instance["solver"],
+        "time_limit_s": INSTANCE["time_limit_s"],
+        "generated": date.today().isoformat(),
+        "origin": [LON0, LAT0],
+        "unit": UNIT,  # pas de la grille, en mètres
+        "scale": [KX / UNIT, KY / UNIT],  # pas de grille par degré de longitude et de latitude
+        "centre": [round(value, 6) for value in lonlat(*centre)],
+        "radius": round(radius),  # rayon du socle, en mètres
+        "layers": ["land", "water", "green", "pier_areas", "pier_lines", "rails", "roads", "buildings", "routes"],
+        "depot": [round(nodes[0]["lon"], 6), round(nodes[0]["lat"], 6)],
+        "nodes": [
+            [round(node["lon"], 6), round(node["lat"], 6), node["demand"], route_of[index], node["category"], node["name"]]
+            for index, node in enumerate(nodes)
+            if index
+        ],
+        "routes": [
+            {"stops": len(route["stops"]), "load": route["load"], "length": round(length)}
+            for route, length in zip(instance["routes"], lengths)
+        ],
+        "poster": build_poster(instance, water, centre, radius),
+    }
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "lorient.bin").write_bytes(compressed)
+    (OUT / "lorient.json").write_text(
+        json.dumps(scene, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8"
+    )
+    counts = ", ".join(f"{name} {len(features)}" for name, features in zip(scene["layers"], [*layers, route_features]))
+    print(f"{scene['name']} : {scene['customers']} clients, {len(scene['routes'])} tournées, coût {scene['cost']:g}.")
+    print(f"Couches : {counts}.")
+    print(f"static/scene/lorient.bin : {len(compressed) / 1024:.0f} Ko ({len(packed) / 1024:.0f} Ko décompressé).")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,8 @@
 dist/
 __pycache__/
 
+# Téléchargements et calculs intermédiaires de tools/build_scene.py.
+.cache/
+
 # Documents de travail personnels : jamais publiés (le dépôt est public).
 docs/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Construit le site : content.toml + data/publications.json -> dist/.
+"""Construit le site : content.toml + data/publications.json + static/scene/ -> dist/.
 
     python3 build.py              construit avec les publications déjà enregistrées
     python3 build.py --refresh    réinterroge HAL avant de construire
@@ -11,7 +11,6 @@ import argparse
 import html
 import json
 import math
-import random
 import re
 import shutil
 import sys
@@ -25,8 +24,12 @@ from string import Template
 ROOT = Path(__file__).parent
 DIST = ROOT / "dist"
 PUBLICATIONS = ROOT / "data" / "publications.json"
+SCENE = ROOT / "static" / "scene" / "lorient.json"  # la scène de l'en-tête, écrite par tools/build_scene.py
 LANGS = ("en", "fr")  # la première langue est servie à la racine du site, les autres dans /<langue>/
-FIGURE_SEED = 378  # graine du dessin de l'en-tête : la changer donne une autre solution de tournées
+ROUTE_COLORS = 12  # nombre de couleurs de tournées définies dans static/style.css (--route-0, --route-1…)
+TOOLS_URL = "https://github.com/ANR-MAMUT/MAMUT-routing-tools"
+# Teinte de l'étiquette de chaque type de publication (classes .tag-* de static/style.css).
+TYPE_TINTS = {"ART": "accent", "COMM_PROC": "cyan", "COMM": "green", "SOFTWARE": "green", "THESE": "accent"}
 
 HAL_API = "https://api.archives-ouvertes.fr/search/"
 HAL_FIELDS = (
@@ -55,8 +58,34 @@ UI = {
         "email": "Email",
         "cv": "CV (PDF)",
         "pubs_intro": 'This list is generated from <a href="{hal}">my HAL record</a>.',
-        "figure": "{n} customers, {k} routes: a sweep around the depot, then 2\u2011opt.",
         "updated": "Page generated on {date}.",
+        "credits": "Design after {mamut}.",
+        "stat_research": "Research threads",
+        "stat_publications": "Publications",
+        "stat_projects": "Projects",
+        "scene_kicker": "A routing problem, in Lorient",
+        "scene_alt": "Map of Lorient seen from above: {k} vehicle routes leave a central depot and serve {n} customers along the streets.",
+        "scene_caption": "{n} customers served by {k} vehicles from one depot, the star. The instance was generated from OpenStreetMap and solved with {tools}. Each needle is as tall as the customer's demand.",
+        "scene_meta": "CVRP · travel-time metric · n = {n} · {k} routes · {km} km · {time} of driving",
+        "scene_data": "Map data: © OpenStreetMap contributors, IGN BD TOPO®.",
+        "scene_map": "3D map of Lorient with the vehicle routes. Drag to rotate, right-drag or use the arrow keys to move.",
+        "scene_hint": "Drag to rotate · Right-drag to move · Ctrl + scroll to zoom",
+        "scene_play": "Play the animation",
+        "scene_pause": "Pause the animation",
+        "scene_depot": "Depot",
+        "scene_customer": "Customer",
+        "scene_demand": "demand",
+        "scene_route": "route",
+        "duration": "{h} h {m:02d}",
+        "categories": {
+            "restaurant": "restaurant",
+            "cafe": "café",
+            "bar": "bar",
+            "pub": "pub",
+            "fast_food": "fast food",
+            "school": "school",
+            "university": "university",
+        },
         "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
         "types": {
             "ART": "Journal article",
@@ -90,8 +119,34 @@ UI = {
         "email": "Courriel",
         "cv": "CV (PDF)",
         "pubs_intro": 'Cette liste est générée à partir de <a href="{hal}">ma page HAL</a>.',
-        "figure": "{n} clients, {k} tournées : un balayage autour du dépôt, puis du 2\u2011opt.",
         "updated": "Page générée le {date}.",
+        "credits": "Habillage d'après {mamut}.",
+        "stat_research": "Axes de recherche",
+        "stat_publications": "Publications",
+        "stat_projects": "Projets",
+        "scene_kicker": "Un problème de tournées, à Lorient",
+        "scene_alt": "Plan de Lorient vu de dessus : {k} tournées de véhicules partent d'un dépôt central et desservent {n} clients en suivant les rues.",
+        "scene_caption": "{n} clients desservis par {k} véhicules depuis un dépôt, l'étoile. L'instance a été générée à partir d'OpenStreetMap et résolue avec {tools}. Chaque aiguille est aussi haute que la demande du client.",
+        "scene_meta": "CVRP · métrique de temps de trajet · n = {n} · {k} tournées · {km} km · {time} de conduite",
+        "scene_data": "Données cartographiques : © les contributeurs d'OpenStreetMap, IGN BD TOPO®.",
+        "scene_map": "Carte 3D de Lorient avec les tournées de véhicules. Glisser pour faire tourner, clic droit ou flèches du clavier pour se déplacer.",
+        "scene_hint": "Glisser pour tourner · Clic droit pour déplacer · Ctrl + molette pour zoomer",
+        "scene_play": "Lancer l'animation",
+        "scene_pause": "Mettre l'animation en pause",
+        "scene_depot": "Dépôt",
+        "scene_customer": "Client",
+        "scene_demand": "demande",
+        "scene_route": "tournée",
+        "duration": "{h} h {m:02d}",
+        "categories": {
+            "restaurant": "restaurant",
+            "cafe": "café",
+            "bar": "bar",
+            "pub": "pub",
+            "fast_food": "restauration rapide",
+            "school": "école",
+            "university": "université",
+        },
         "months": ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
         "types": {
             "ART": "Article de revue",
@@ -185,10 +240,13 @@ def format_date(iso, lang):
     return f"{UI[lang]['months'][int(parts[1]) - 1]} {parts[0]}"
 
 
+def type_key(pub):
+    return "COMM_PROC" if pub["type"] == "COMM" and pub["proceedings"] else pub["type"]
+
+
 def type_label(pub, lang):
     types = UI[lang]["types"]
-    key = "COMM_PROC" if pub["type"] == "COMM" and pub["proceedings"] else pub["type"]
-    return types.get(key, types["OTHER"])
+    return types.get(type_key(pub), types["OTHER"])
 
 
 def short_label(pub, lang, extras):
@@ -234,7 +292,7 @@ def render_pub(pub, lang, me, extras):
 
     return f"""
       <li class="pub" id="{pid}">
-        <p class="pub-meta"><span class="tag">{esc(type_label(pub, lang))}</span> · {esc(format_date(pub["date"], lang))}</p>
+        <p class="pub-meta"><span class="tag tag-{TYPE_TINTS.get(type_key(pub), "amber")}">{esc(type_label(pub, lang))}</span> {esc(format_date(pub["date"], lang))}</p>
         <h4><a href="{esc(pub["url"])}">{esc(pub["title"])}</a></h4>
         <p class="pub-authors">{authors}</p>
         {f'<p class="pub-venue">{venue}</p>' if venue else ""}
@@ -286,14 +344,14 @@ def render_projects(items, lang):
     out = []
     for item in items:
         links = "".join(chip(link["url"], loc(link["label"], lang)) for link in item.get("links", []))
-        tech = " · ".join(esc(name) for name in item.get("tech", []))
+        tech = "".join(f'<span class="tag">{esc(name)}</span>' for name in item.get("tech", []))
         out.append(
             f"""
       <article class="project">
-        <p class="tag">{esc(item[lang]["kind"])}</p>
+        <p class="tag tag-accent">{esc(item[lang]["kind"])}</p>
         <h3>{esc(item["name"])}</h3>
         <p>{item[lang]["text"]}</p>
-        <p class="chips">{f'<span class="chips-label">{tech}</span>' if tech else ""}{links}</p>
+        <p class="chips">{tech}{links}</p>
       </article>"""
         )
     return "\n".join(out)
@@ -323,83 +381,104 @@ def hal_profile(site):
 
 def render_profile_links(site, lang, root):
     t = UI[lang]
+    # Le premier lien est mis en avant par la feuille de style : c'est celui du contact.
     links = [
+        (t["email"], site.get("email") and f"mailto:{site['email']}"),
         ("HAL", hal_profile(site)),
         ("ORCID", f"https://orcid.org/{site['orcid']}"),
         ("GitHub", f"https://github.com/{site['github']}"),
         ("Google Scholar", site.get("scholar")),
         ("LinkedIn", site.get("linkedin")),
-        (t["email"], site.get("email") and f"mailto:{site['email']}"),
         (t["cv"], site.get("cv") and root + site["cv"]),
     ]
     return "".join(f'<li><a href="{esc(url)}" rel="me">{esc(label)}</a></li>' for label, url in links if url)
 
 
-def sweep_routes(seed, count=46, width=420, height=340):
-    """Tire des clients au hasard et les répartit en tournées ; renvoie (dépôt, tournées).
+def star(cx, cy, outer, inner):
+    """Le tracé SVG d'une étoile à cinq branches, pointe en haut : la marque du dépôt."""
+    points = []
+    for index in range(10):
+        radius = inner if index % 2 else outer
+        angle = -math.pi / 2 + index * math.pi / 5
+        points.append(f"{cx + radius * math.cos(angle):.1f} {cy + radius * math.sin(angle):.1f}")
+    return "M" + "L".join(points) + "Z"
 
-    Les tournées sont formées par balayage angulaire autour du dépôt, puis chacune est améliorée
-    par 2-opt. Chaque tournée est une liste de points qui commence par le dépôt.
+
+def render_scene(lang, root):
+    """L'encart de l'en-tête : une solution de tournées à Lorient.
+
+    Le dessin SVG produit ici est la version de repli, vue de dessus. static/map.js le remplace par
+    la carte 3D quand le navigateur le permet. Sans le fichier de la scène, l'encart est omis.
     """
-    rng = random.Random(seed)
-    depot = (width * 0.5, height * 0.52)
-    customers = []
-    while len(customers) < count:
-        point = (rng.uniform(16, width - 16), rng.uniform(16, height - 16))
-        if math.dist(point, depot) > 44 and all(math.dist(point, other) > 27 for other in customers):
-            customers.append(point)
-
-    # Balayage : on trie par angle et on commence juste après le plus grand secteur vide.
-    def angle(point):
-        return math.atan2(point[1] - depot[1], point[0] - depot[0])
-
-    customers.sort(key=angle)
-    gaps = [(angle(b) - angle(a)) % math.tau for a, b in zip(customers, customers[1:] + customers[:1])]
-    start = (gaps.index(max(gaps)) + 1) % len(customers)
-    customers = customers[start:] + customers[:start]
-
-    routes = []
-    while customers:
-        size = rng.randint(5, 8)
-        routes.append(two_opt([depot] + customers[:size]))
-        customers = customers[size:]
-    return depot, routes
-
-
-def routes_figure():
-    """Dessine la solution de tournées de l'en-tête et renvoie (svg, nombre de clients, nombre de tournées)."""
-    width, height = 420, 340
-    depot, routes = sweep_routes(FIGURE_SEED, width=width, height=height)
-    paths, dots = [], []
-    for index, route in enumerate(routes):
-        d = "M" + " L".join(f"{x:.1f} {y:.1f}" for x, y in route) + " Z"
-        paths.append(f'<path class="route r{index % 3}" style="--i:{index}" pathLength="1" d="{d}"/>')
-        dots.extend(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.2"/>' for x, y in route[1:])
-    x, y = depot
-    svg = (
-        f'<svg viewBox="0 0 {width} {height}" aria-hidden="true">'
-        f'{"".join(paths)}<g class="customers">{"".join(dots)}</g>'
-        f'<rect class="depot" x="{x - 6:.1f}" y="{y - 6:.1f}" width="12" height="12" transform="rotate(45 {x:.1f} {y:.1f})"/>'
-        "</svg>"
+    if not SCENE.exists():
+        print("static/scene/lorient.json est absent : l'en-tête est construit sans la carte.", file=sys.stderr)
+        return ""
+    t = UI[lang]
+    scene = json.loads(SCENE.read_text(encoding="utf-8"))
+    poster = scene["poster"]
+    size, half = poster["size"], poster["size"] / 2
+    routes = "".join(
+        f'<path class="r{index % ROUTE_COLORS}" style="--i:{index}" pathLength="1" d="{d}"/>'
+        for index, d in enumerate(poster["routes"])
     )
-    return svg, len(dots), len(routes)
+    customers = "".join(
+        f'<circle class="r{route % ROUTE_COLORS}" cx="{x:g}" cy="{y:g}" r="5.5"/>' for x, y, route in poster["customers"]
+    )
+    numbers = {
+        "n": scene["customers"],
+        "k": len(scene["routes"]),
+        "km": round(sum(route["length"] for route in scene["routes"]) / 1000),
+        "time": t["duration"].format(h=round(scene["cost"] / 60) // 60, m=round(scene["cost"] / 60) % 60),
+    }
+    labels = {
+        "map": t["scene_map"],
+        "play": t["scene_play"],
+        "pause": t["scene_pause"],
+        "depot": t["scene_depot"],
+        "customer": t["scene_customer"],
+        "demand": t["scene_demand"],
+        "route": t["scene_route"],
+        "categories": t["categories"],
+    }
+    labels_json = json.dumps(labels, ensure_ascii=False).replace("</", "<\\/")
+    tools = f'<a href="{TOOLS_URL}">MAMUT-routing-tools</a>'
+    return f"""
+    <figure class="scene" data-scene="{root}static/">
+      <p class="scene-kicker">{esc(t["scene_kicker"])}</p>
+      <div class="scene-frame">
+        <svg class="scene-poster" viewBox="0 0 {size} {size}" role="img" aria-label="{esc(t["scene_alt"].format(**numbers))}">
+          <circle class="poster-land" cx="{half:g}" cy="{half:g}" r="{poster["radius"]:g}"/>
+          <path class="poster-water" fill-rule="evenodd" d="{poster["water"]}"/>
+          <circle class="poster-edge" cx="{half:g}" cy="{half:g}" r="{poster["radius"]:g}"/>
+          <g class="poster-routes">{routes}</g>
+          <g class="poster-customers">{customers}</g>
+          <path class="poster-depot" d="{star(*poster["depot"], 26, 11)}"/>
+        </svg>
+        <p class="scene-hint" aria-hidden="true">{esc(t["scene_hint"])}</p>
+        <script class="scene-labels" type="application/json">{labels_json}</script>
+      </div>
+      <figcaption>
+        <p class="scene-title">{esc(scene["name"])} <span>· {esc(scene["city"])}</span></p>
+        <p class="scene-meta">{esc(t["scene_meta"].format(**numbers))} <span class="tag tag-accent">{esc(scene["solver"])}</span></p>
+        <p class="scene-caption">{t["scene_caption"].format(tools=tools, **numbers)}</p>
+        <p class="scene-data">{esc(t["scene_data"])}</p>
+      </figcaption>
+    </figure>"""
 
 
-def two_opt(tour):
-    """Améliore un circuit fermé par inversions de segments ; le premier sommet (le dépôt) reste en tête."""
-
-    def length(t):
-        return sum(math.dist(a, b) for a, b in zip(t, t[1:] + t[:1]))
-
-    improved = True
-    while improved:
-        improved = False
-        for i in range(1, len(tour) - 1):
-            for j in range(i + 1, len(tour)):
-                candidate = tour[:i] + tour[i : j + 1][::-1] + tour[j + 1 :]
-                if length(candidate) < length(tour) - 1e-9:
-                    tour, improved = candidate, True
-    return tour
+def render_stats(lang, content, pubs):
+    """Les trois chiffres de l'en-tête : le nombre d'éléments de chaque rubrique, avec un lien vers elle."""
+    t = UI[lang]
+    stats = [
+        ("research", len(content.get("research", []))),
+        ("publications", len(pubs)),
+        ("projects", len(content.get("projects", []))),
+    ]
+    return "".join(
+        f'<li><a href="#{key}"><strong>{count}</strong><span>{esc(t[f"stat_{key}"])}</span></a></li>'
+        for key, count in stats
+        if count
+    )
 
 
 def render_page(lang, content, pubs, template):
@@ -431,7 +510,7 @@ def render_page(lang, content, pubs, template):
         ],
     }
 
-    figure, customers, routes = routes_figure()
+    first, _, last = site["name"].rpartition(" ")
     email = site.get("email")
     profile_links = render_profile_links(site, lang, root)
     values = {f"t_{key}": esc(value) for key, value in t.items() if isinstance(value, str)}
@@ -439,6 +518,7 @@ def render_page(lang, content, pubs, template):
         "lang": lang,
         "root": root,
         "name": esc(site["name"]),
+        "name_html": f'{esc(first)} <span class="grad">{esc(last)}</span>' if first else esc(last),
         "title": esc(f"{site['name']} · {intro['role']}"),
         "description": esc(intro["description"]),
         "canonical": esc(url_of(lang)),
@@ -450,8 +530,8 @@ def render_page(lang, content, pubs, template):
         "where": intro["where"],
         "lead": intro["lead"],
         "profile_links": profile_links,
-        "figure": figure,
-        "figure_caption": esc(t["figure"].format(n=customers, k=routes)),
+        "stats": render_stats(lang, content, pubs),
+        "scene": render_scene(lang, root),
         "research_intro": loc(content["research_intro"], lang),
         "research": render_research(content.get("research", []), lang, pubs, extras),
         "pubs_intro": t["pubs_intro"].format(hal=esc(hal_profile(site))),
@@ -461,6 +541,7 @@ def render_page(lang, content, pubs, template):
         "contact_text": intro["contact"],
         "contact_email": f'<p><a href="mailto:{esc(email)}">{esc(email)}</a></p>' if email else "",
         "updated": esc(t["updated"].format(date=date.today().isoformat())),
+        "credits": t["credits"].format(mamut='<a href="https://mamut-routing.univ-ubs.fr/">MAMUT-routing</a>'),
     }
     return template.substitute(values)
 
