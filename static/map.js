@@ -58,6 +58,13 @@
   const TRUCK_SCALE = 2;
   const GHOST = 0.3; // opacité de la silhouette d'un camion vu de près, là où un bâtiment le cache
   const NEEDLES = [5.5, 1.6]; // rayon de l'aiguille d'un client, en mètres : vue de loin, puis vue de près
+  // Les façades des bâtiments (voir createFacades) : la hauteur d'un étage et la largeur d'une
+  // travée, en mètres, et la longueur de mur que couvre un pixel quand les fenêtres commencent à
+  // s'effacer. Plus loin encore, le mur redevient uni.
+  const STOREY = 3;
+  const BAY = 2.8;
+  const FACADE_GRAIN = 0.3;
+  const FACADE_CELL = 500; // côté des cases qui regroupent les murs, en mètres : seules les cases en vue sont dessinées
   const NEEDLE_LAYERS = ["spikes", "spikes-near"]; // les calques de ces deux aiguilles
   const LANE = 0.35; // décalage d'un camion vers la droite de sa route, en largeurs de camion
   const LIGHT = [-0.353, -0.504, 0.788]; // direction de la lumière (est, nord, haut) : celle de la carte
@@ -490,6 +497,28 @@
     };
   }
 
+  /* Le tracé d'une tournée en brins, pour son halo : il est coupé partout où la tournée rebrousse
+     chemin, et ses segments de moins d'un mètre sont fondus dans les suivants. Un trait large et
+     translucide se déforme en étoile autour d'un demi-tour ; deux brins qui s'y rejoignent, non. */
+  function strands(scene, route) {
+    const scale = [scene.scale[0] * scene.unit, scene.scale[1] * scene.unit]; // mètres par degré
+    const lines = [[route.coordinates[0]]];
+    let heading = null;
+    for (const point of route.coordinates) {
+      const line = lines[lines.length - 1];
+      const from = line[line.length - 1];
+      const step = [(point[0] - from[0]) * scale[0], (point[1] - from[1]) * scale[1]];
+      const length = Math.hypot(step[0], step[1]);
+      if (length < 1) continue;
+      const next = [step[0] / length, step[1] / length];
+      // Plus de 120° d'écart avec le segment précédent : un nouveau brin part d'ici.
+      if (heading && heading[0] * next[0] + heading[1] * next[1] < -0.5) lines.push([from, point]);
+      else line.push(point);
+      heading = next;
+    }
+    return lines.filter((line) => line.length > 1);
+  }
+
   /* Le point que vise la caméra quand elle suit un camion, `time` secondes après son départ : la
      moyenne de ses positions de FOLLOW secondes avant à FOLLOW secondes après, l'instant présent
      comptant le plus. La caméra glisse ainsi le long de la tournée sans s'arrêter ni repartir à
@@ -523,9 +552,11 @@
     return getComputedStyle(probe).color;
   }
 
+  /* Les composantes d'une couleur « rgb(r, g, b) », de 0 à 1. */
+  const channels = (value) => value.match(/[\d.]+/g).slice(0, 3).map((channel) => channel / 255);
+
   function alpha(rgb, opacity) {
-    const channels = rgb.match(/[\d.]+/g).slice(0, 3).join(", ");
-    return `rgba(${channels}, ${opacity})`;
+    return `rgba(${rgb.match(/[\d.]+/g).slice(0, 3).join(", ")}, ${opacity})`;
   }
 
   function palette() {
@@ -547,6 +578,8 @@
       chassis: color("--map-vehicle-dark"),
       glass: color("--map-vehicle-glass"),
       headlight: color("--map-vehicle-light"),
+      pane: color("--map-window"),
+      lamp: color("--map-window-lit"),
       // Thème sombre : le sol de la carte y est plus foncé que le gris moyen.
       dark: 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128,
     };
@@ -555,7 +588,6 @@
   /* Les couleurs des matières du camion d'une tournée, dans l'ordre du fichier : rouge, vert, bleu
      entre 0 et 1, puis la part de la couleur qui ne dépend pas de l'éclairage (les feux brillent). */
   function truckColors(colors, tone, materials) {
-    const channels = (value) => value.match(/[\d.]+/g).slice(0, 3).map((channel) => channel / 255);
     const blend = (a, b, t) => a.map((channel, index) => mix(channel, b[index], t));
     const route = channels(tone);
     const trim = channels(colors.vehicle);
@@ -1023,6 +1055,253 @@
     return layer;
   }
 
+  /* ── Façades ───────────────────────────────────────────────────────────── */
+
+  /* Vus de près, les bâtiments de la carte sont des blocs unis. Ce calque dessine par-dessus chacun
+     de leurs murs une façade : des étages, des travées et une fenêtre dans chacune, dont une partie
+     est éclairée dans le thème sombre. Les dimensions sont comptées en mètres le long du mur, et
+     tout s'efface avec la distance : de loin, la ville garde ses blocs.
+
+     Chaque mur est un rectangle, dessiné un peu en avant de celui de la carte. Ses deux bouts sont
+     donnés une fois pour ses quatre coins. */
+  const FACADE_VERTEX = `
+    attribute vec2 aCorner; // le long du mur, puis vers le haut, de 0 à 1
+    attribute vec4 aWall; // les deux bouts du mur, en 1/32 de mètre autour du centre de sa case
+    attribute vec2 aBuilding; // hauteur du bâtiment en demi-mètres, puis un nombre tiré au sort pour lui
+    uniform mat4 uMatrix;
+    uniform float uPixel; // taille d'un pixel à la distance 1 de la caméra, en mètres
+    varying vec2 vAt; // position sur le mur, en mètres : le long, puis en hauteur
+    varying float vGrain; // longueur de mur que couvre un pixel, en mètres
+    // Ce qui vaut pour tout le mur : la largeur et la hauteur d'une de ses cases (une travée sur un
+    // étage), le nombre du bâtiment, et 1 si le mur est assez grand pour porter des fenêtres.
+    FLAT varying vec4 vCell;
+    void main() {
+      vec2 start = aWall.xy / 32.0;
+      vec2 along = aWall.zw / 32.0 - start;
+      float span = max(length(along), 0.001);
+      float height = aBuilding.x * 0.5;
+      vec3 at = vec3(start + along * aCorner.x, aCorner.y * height);
+      float grain = uPixel * (uMatrix * vec4(at, 1.0)).w;
+      // Le mur est dessiné un peu en avant de celui de la carte, et d'autant plus qu'il est loin :
+      // vue de loin, la carte place ses propres murs moins précisément.
+      at.xy += vec2(along.y, -along.x) / span * (0.15 + 0.4 * min(grain, 4.0));
+      gl_Position = uMatrix * vec4(at, 1.0);
+      vAt = vec2(aCorner.x * span, at.z);
+      vGrain = grain;
+      vec2 count = max(vec2(1.0), floor(vec2(span, height) / vec2(BAY, STOREY) + vec2(0.0, 0.5)));
+      vCell = vec4(vec2(span, height) / count, aBuilding.y, step(1.6, span) * step(2.4, height));
+    }`;
+  const FACADE_FRAGMENT = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+    #else
+    precision mediump float;
+    #endif
+    uniform vec4 uPane; // couleur d'une fenêtre éteinte, et son opacité
+    uniform vec4 uLamp; // couleur d'une fenêtre éclairée, et la part des fenêtres qui le sont
+    uniform float uShade; // de combien les murs sont assombris, pour se détacher des toits
+    varying vec2 vAt;
+    varying float vGrain;
+    FLAT varying vec4 vCell;
+    float chance(vec2 seed) {
+      return fract(sin(dot(seed, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+    /* 1 entre low et high, 0 ailleurs, avec un bord large de soft. */
+    float band(float low, float high, float soft, float value) {
+      return smoothstep(low - soft, low + soft, value) * (1.0 - smoothstep(high - soft, high + soft, value));
+    }
+    void main() {
+      // La case du mur où tombe ce pixel, et sa place dans la case.
+      vec2 at = vAt / vCell.xy;
+      vec2 cell = floor(at);
+      vec2 inside = at - cell;
+      // La part d'une case que couvre ce pixel, dans chaque sens : elle fixe la netteté des bords.
+      vec2 soft = FOOTPRINT / vCell.xy;
+      float blur = max(soft.x, soft.y);
+      float window = band(0.22, 0.78, soft.x, inside.x) * band(0.30, 0.80, soft.y, inside.y);
+      // Une fenêtre éteinte ou éclairée, selon un tirage propre à sa case.
+      vec4 dark = vec4(uPane.rgb * uPane.a, uPane.a);
+      vec4 bright = vec4(uLamp.rgb * 0.95, 0.95);
+      vec4 pane = mix(dark, bright, step(chance(cell + floor(vCell.z + 0.5)), uLamp.a));
+      // Trop petites pour se distinguer, les fenêtres se fondent en une teinte moyenne au lieu de
+      // scintiller : d'abord leur contour, puis leur couleur.
+      window = mix(window, 0.28, smoothstep(0.2, 0.5, blur));
+      pane = mix(pane, mix(dark, bright, uLamp.a), smoothstep(0.35, 0.9, blur));
+      // Tout s'efface avec la distance. Les murs sont un peu assombris, davantage au ras du sol.
+      float near = 1.0 - smoothstep(2.5 * GRAIN, 6.0 * GRAIN, vGrain);
+      float cover = window * vCell.w * near;
+      float shade = (uShade + 0.1 * (1.0 - smoothstep(0.5, 0.8, vAt.y))) * near;
+      gl_FragColor = vec4(pane.rgb * cover, pane.a * cover + (1.0 - pane.a * cover) * shade);
+    }`;
+
+  /* La matrice qui pose sur la carte un repère en mètres (est, nord, haut) : son origine est au
+     point de coordonnées de Mercator `x`, `y`, où un mètre vaut `k`. */
+  function localFrame(projection, x, y, k) {
+    const matrix = new Float32Array(16);
+    for (let row = 0; row < 4; row += 1) {
+      matrix[row] = projection[row] * k;
+      matrix[4 + row] = -projection[4 + row] * k;
+      matrix[8 + row] = projection[8 + row] * k;
+      matrix[12 + row] = projection[row] * x + projection[4 + row] * y + projection[12 + row];
+    }
+    return matrix;
+  }
+
+  /* Le calque des façades. Les murs des bâtiments sont rangés par cases de FACADE_CELL mètres de
+     côté ; chacune a son propre repère, pour rester précise, et n'est dessinée que si elle est en
+     vue. `pane`, `lamp` et `shade` sont les couleurs du thème (voir applyTheme). */
+  function createFacades(scene, buildings) {
+    const maplibregl = window.maplibregl;
+    const metre = maplibregl.MercatorCoordinate.fromLngLat(scene.centre).meterInMercatorCoordinateUnits();
+    const side = FACADE_CELL * metre;
+    const mercator = ([lon, lat]) => [
+      (lon + 180) / 360,
+      (180 - (180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))) / 360,
+    ];
+    // Les murs de chaque case : six nombres par mur (ses deux bouts, la hauteur, le nombre du bâtiment).
+    const cells = new Map();
+    buildings.forEach((feature, number) => {
+      const luck = (Math.imul(number + 1, 2654435761) >>> 0) % 1024;
+      feature.parts.forEach((ring, part) => {
+        const points = ring.map(mercator);
+        const column = Math.floor(points[0][0] / side);
+        const row = Math.floor(points[0][1] / side);
+        const key = `${column} ${row}`;
+        if (!cells.has(key)) cells.set(key, { x: (column + 0.5) * side, y: (row + 0.5) * side, walls: [] });
+        const cell = cells.get(key);
+        const local = points.map(([x, y]) => [Math.round(((x - cell.x) / metre) * 32), Math.round(((cell.y - y) / metre) * 32)]);
+        // Le contour d'un bâtiment est parcouru dans le sens inverse des aiguilles d'une montre, celui
+        // d'une cour dans l'autre : l'extérieur du mur est alors toujours à droite.
+        let area = 0;
+        local.forEach(([x, y], index) => {
+          const [nextX, nextY] = local[(index + 1) % local.length];
+          area += x * nextY - nextX * y;
+        });
+        if (area > 0 !== (part === 0)) local.reverse();
+        local.forEach(([x, y], index) => {
+          const [nextX, nextY] = local[(index + 1) % local.length];
+          cell.walls.push(x, y, nextX, nextY, feature.attr, luck);
+        });
+      });
+    });
+    let total = 0;
+    for (const cell of cells.values()) {
+      cell.start = total;
+      cell.count = cell.walls.length / 6;
+      total += cell.count;
+    }
+    const walls = new Int16Array(total * 6);
+    for (const cell of cells.values()) {
+      walls.set(cell.walls, cell.start * 6);
+      delete cell.walls;
+    }
+
+    let map;
+    let program = null;
+    let draw;
+    const layer = {
+      id: "facades",
+      type: "custom",
+      renderingMode: "3d",
+      walls: total,
+      pane: [0, 0, 0, 0.5],
+      lamp: [1, 1, 1, 0],
+      shade: 0.1,
+      onAdd(owner, gl) {
+        map = owner;
+        // Un même rectangle est dessiné pour chaque mur : il faut pouvoir répéter un dessin.
+        const extension = gl.drawArraysInstanced ? null : gl.getExtension("ANGLE_instanced_arrays");
+        if (!gl.drawArraysInstanced && !extension) throw new Error("dessin répété indisponible");
+        const repeat = (index, every) =>
+          extension ? extension.vertexAttribDivisorANGLE(index, every) : gl.vertexAttribDivisor(index, every);
+        // Les deux programmes s'écrivent pour WebGL 1 ; quelques définitions les adaptent à WebGL 2,
+        // qui sait garder une valeur identique sur tout un mur (FLAT). FOOTPRINT est la longueur de
+        // mur que couvre un pixel dans chaque sens : mesurée si la carte graphique le permet, sinon
+        // estimée d'après la distance.
+        const modern = Boolean(gl.drawArraysInstanced);
+        const measured = modern || Boolean(gl.getExtension("OES_standard_derivatives"));
+        const footprint = `#define FOOTPRINT ${measured ? "fwidth(vAt)" : "vec2(vGrain)"}\n`;
+        const heads = modern
+          ? [
+              "#version 300 es\n#define attribute in\n#define varying out\n#define FLAT flat\n",
+              `#version 300 es\n#define varying in\n#define FLAT flat\n${footprint}out highp vec4 fragColor;\n#define gl_FragColor fragColor\n`,
+            ]
+          : ["#define FLAT\n", `${measured ? "#extension GL_OES_standard_derivatives : enable\n" : ""}#define FLAT\n${footprint}`];
+        const sized = (source) =>
+          source.replace(/BAY|STOREY|GRAIN/g, (name) => ({ BAY, STOREY, GRAIN: FACADE_GRAIN })[name].toFixed(3));
+        const compiled = compile(gl, heads[0] + sized(FACADE_VERTEX), heads[1] + sized(FACADE_FRAGMENT));
+        const at = Object.fromEntries(
+          ["aCorner", "aWall", "aBuilding"].map((name) => [name, gl.getAttribLocation(compiled, name)]),
+        );
+        const uniforms = Object.fromEntries(
+          ["uMatrix", "uPixel", "uPane", "uLamp", "uShade"].map((name) => [name, gl.getUniformLocation(compiled, name)]),
+        );
+        const corners = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, walls, gl.STATIC_DRAW);
+        draw = (projection, visible, pixel) => {
+          gl.useProgram(compiled);
+          gl.uniform1f(uniforms.uPixel, pixel);
+          gl.uniform4fv(uniforms.uPane, layer.pane);
+          gl.uniform4fv(uniforms.uLamp, layer.lamp);
+          gl.uniform1f(uniforms.uShade, layer.shade);
+          gl.bindBuffer(gl.ARRAY_BUFFER, corners);
+          gl.enableVertexAttribArray(at.aCorner);
+          gl.vertexAttribPointer(at.aCorner, 2, gl.FLOAT, false, 0, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          for (const name of ["aWall", "aBuilding"]) {
+            gl.enableVertexAttribArray(at[name]);
+            repeat(at[name], 1);
+          }
+          for (const cell of visible) {
+            gl.uniformMatrix4fv(uniforms.uMatrix, false, localFrame(projection, cell.x, cell.y, metre));
+            gl.vertexAttribPointer(at.aWall, 4, gl.SHORT, false, 12, cell.start * 12);
+            gl.vertexAttribPointer(at.aBuilding, 2, gl.SHORT, false, 12, cell.start * 12 + 8);
+            if (extension) extension.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP, 0, 4, cell.count);
+            else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cell.count);
+          }
+          for (const name of ["aWall", "aBuilding"]) {
+            repeat(at[name], 0);
+            gl.disableVertexAttribArray(at[name]);
+          }
+          gl.disableVertexAttribArray(at.aCorner);
+        };
+        program = compiled;
+      },
+      render(gl, args) {
+        // De trop loin, aucun mur ne montre de détail : rien à dessiner.
+        const pixel = 1 / scaleAt(scene, map.getZoom()); // mètres par pixel au centre de la vue
+        if (!program || pixel > 12 * FACADE_GRAIN) return;
+        const projection = args.defaultProjectionData.mainMatrix;
+        const centre = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter());
+        // Les cases en vue : à moins de la distance du coin de l'image le plus lointain.
+        const { clientWidth: width, clientHeight: height } = map.getContainer();
+        const reach = Math.max(
+          ...[0, width].flatMap((x) => [0, height].map((y) => {
+            const corner = maplibregl.MercatorCoordinate.fromLngLat(map.unproject([x, y]));
+            return Math.hypot(corner.x - centre.x, corner.y - centre.y);
+          })),
+        );
+        const visible = [...cells.values()].filter(
+          (cell) => Math.hypot(cell.x - centre.x, cell.y - centre.y) < reach + side,
+        );
+        // Un pixel couvre d'autant plus de mur que celui-ci est loin : la distance du centre de la
+        // vue sert d'étalon.
+        const depth = projection[3] * centre.x + projection[7] * centre.y + projection[15];
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        draw(projection, visible, pixel / depth);
+        gl.depthMask(true);
+      },
+    };
+    return layer;
+  }
+
   /* ── Carte ─────────────────────────────────────────────────────────────── */
 
   function createMap(container, scene, layers, routes) {
@@ -1127,14 +1406,20 @@
         maxzoom: 15,
         data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: route.coordinates } },
       };
+      // Le halo de la tournée a son propre tracé, coupé là où elle rebrousse chemin (voir strands).
+      style.sources[`${id}-halo`] = {
+        type: "geojson",
+        maxzoom: 15,
+        data: { type: "Feature", properties: {}, geometry: { type: "MultiLineString", coordinates: strands(scene, route) } },
+      };
       const layout = { "line-cap": "round", "line-join": "round" };
       style.layers.push(
         {
           id: `${id}-glow`,
           type: "line",
-          source: id,
+          source: `${id}-halo`,
           layout,
-          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 20, 19, 44], "line-blur": 7 },
+          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 20, 19, 28], "line-blur": 7 },
         },
         {
           id,
@@ -1168,7 +1453,8 @@
           "fill-extrusion-opacity": 0.88,
         },
       },
-      // Les aiguilles larges s'effacent quand la caméra s'approche, au profit des fines.
+      // Les aiguilles larges s'effacent quand la caméra s'approche, puis les fines apparaissent :
+      // l'une après l'autre, pour ne jamais se voir à travers l'autre.
       ...NEEDLE_LAYERS.map((id, slim) => ({
         id,
         type: "fill-extrusion",
@@ -1183,9 +1469,9 @@
             "interpolate",
             ["linear"],
             ["zoom"],
-            TRUCK_ZOOMS[1] - 1.5,
+            TRUCK_ZOOMS[1] - 1.5 + 0.8 * slim,
             1 - slim,
-            TRUCK_ZOOMS[1],
+            TRUCK_ZOOMS[1] - 0.8 + 0.8 * slim,
             slim,
           ],
         },
@@ -1253,8 +1539,14 @@
     return map;
   }
 
-  function applyTheme(map, routes, trucks) {
+  function applyTheme(map, routes, trucks, facades) {
     const colors = palette();
+    if (facades) {
+      // Thème sombre : des fenêtres noires, dont une partie est éclairée. Thème clair : du verre.
+      facades.pane = [...channels(colors.pane), colors.dark ? 0.6 : 0.5];
+      facades.lamp = [...channels(colors.lamp), colors.dark ? 0.3 : 0];
+      facades.shade = colors.dark ? 0.16 : 0.05;
+    }
     if (trucks) {
       for (const route of routes) {
         const tone = colors.routes[route.index % ROUTE_COLORS];
@@ -1294,9 +1586,13 @@
   /* ── Animation ─────────────────────────────────────────────────────────── */
 
   /* Le dégradé d'une tournée : la partie parcourue en couleur pleine, le reste estompé. */
-  function gradient(colorValue, progress, strength) {
-    const done = alpha(colorValue, 0.3 + 0.66 * strength);
-    const todo = alpha(colorValue, 0.3);
+  function gradient(colorValue, land, progress, strength) {
+    // Des couleurs opaques, fondues dans celle du sol : une ligne translucide s'assombrit ou
+    // s'éclaire partout où elle se recouvre elle-même, dans un virage serré ou un demi-tour.
+    const [from, to] = [channels(land), channels(colorValue)];
+    const tint = (share) => `rgb(${from.map((channel, index) => Math.round(255 * mix(channel, to[index], share))).join(", ")})`;
+    const done = tint(0.3 + 0.66 * strength);
+    const todo = tint(0.3);
     if (progress <= 0) return ["interpolate", ["linear"], ["line-progress"], 0, todo, 1, todo];
     if (progress >= 1) return ["interpolate", ["linear"], ["line-progress"], 0, done, 1, done];
     const stops = [0, done, progress, done];
@@ -1306,7 +1602,7 @@
     return ["interpolate", ["linear"], ["line-progress"], ...stops];
   }
 
-  function start(map, scene, routes, model) {
+  function start(map, scene, routes, model, buildings) {
     const canvas = map.getCanvas();
     const container = map.getContainer();
     // Sans le calque des camions (programme refusé par la carte graphique), l'animation se joue sans eux.
@@ -1316,6 +1612,15 @@
     } catch (error) {
       console.warn("Camions indisponibles.", error);
       trucks = null;
+    }
+    // Les façades se dessinent juste après les bâtiments, avant les aiguilles. Sans elles, les
+    // bâtiments restent des blocs unis.
+    let facades = createFacades(scene, buildings);
+    try {
+      map.addLayer(facades, NEEDLE_LAYERS[0]);
+    } catch (error) {
+      console.warn("Façades indisponibles.", error);
+      facades = null;
     }
     routes.forEach((route) => planRoute(scene, route, model));
     // La caméra ouvre chaque tour d'animation sur un camion différent : d'abord celui qui atteint son
@@ -1369,7 +1674,7 @@
     }
 
     let plan = stage(0);
-    let colors = applyTheme(map, routes, trucks);
+    let colors = applyTheme(map, routes, trucks, facades);
     let view = views(scene, ...layout());
     let drag = null;
     let aside = { left: 0, top: 0 }; // place que la présentation occupe devant la carte, en pixels
@@ -1477,7 +1782,9 @@
         if (route.key !== key || state.drawn !== colors) {
           route.key = key;
           const value = colors.routes[route.index % ROUTE_COLORS];
-          const paint = travelling ? gradient(value, progress, 1) : gradient(value, 1, fading);
+          const paint = travelling
+            ? gradient(value, colors.land, progress, 1)
+            : gradient(value, colors.land, 1, fading);
           map.setPaintProperty(`route-${route.index}`, "line-gradient", paint);
         }
         // Les aiguilles s'effacent avec la solution, puis chacune s'élève quand son client est livré.
@@ -1660,7 +1967,7 @@
 
     // Changement de thème : par le bouton de l'en-tête (attribut data-theme) ou par le système.
     const retheme = () => {
-      colors = applyTheme(map, routes, trucks);
+      colors = applyTheme(map, routes, trucks, facades);
       draw();
     };
     new MutationObserver(retheme).observe(document.documentElement, {
@@ -1726,7 +2033,7 @@
     const map = createMap(container, scene, layers, routes);
     // À l'événement « load », la carte a déjà été dessinée une fois en entier : elle peut apparaître.
     map.once("load", () => {
-      start(map, scene, routes, truck);
+      start(map, scene, routes, truck, layers.buildings);
       host.classList.add("is-live");
     });
   }

@@ -72,6 +72,9 @@
   --map-vehicle-dark: light-dark(#2b2757, #0d0f24);
   --map-vehicle-glass: light-dark(#3d3f7c, #20245a);
   --map-vehicle-light: #fff2c2;
+  /* Les fenêtres des bâtiments vus de près : éteintes, puis éclairées (thème sombre seulement). */
+  --map-window: light-dark(#7f84c9, #10122e);
+  --map-window-lit: #ffd9a0;
 
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
