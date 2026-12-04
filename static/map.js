@@ -16,9 +16,9 @@
   const host = document.querySelector("[data-scene]");
   if (!host || !canRender()) return;
 
-  const root = host.dataset.scene;
   const frame = host.querySelector(".scene-frame");
   const labels = JSON.parse(host.querySelector(".scene-labels").textContent);
+  const assets = labels.assets; // adresses des fichiers à charger, écrites par build.py
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   const ROUTE_COLORS = 12; // nombre de variables --route-* de la feuille de style
@@ -71,11 +71,11 @@
 
   async function fetchScene() {
     const [scene, packed] = await Promise.all([
-      fetch(`${root}scene/lorient.json`).then((response) => {
+      fetch(assets.scene).then((response) => {
         if (!response.ok) throw new Error(`lorient.json : ${response.status}`);
         return response.json();
       }),
-      fetch(`${root}scene/lorient.bin`).then((response) => {
+      fetch(assets.geometry).then((response) => {
         if (!response.ok) throw new Error(`lorient.bin : ${response.status}`);
         const stream = response.body.pipeThrough(new DecompressionStream("deflate-raw"));
         return new Response(stream).arrayBuffer();
@@ -858,6 +858,7 @@
       schedule();
     });
     new ResizeObserver(() => {
+      if (!container.clientWidth || !container.clientHeight) return; // cadre masqué
       map.resize();
       view = views(scene, container.clientWidth, container.clientHeight);
       if (state.auto) moveCamera(performance.now());
@@ -870,13 +871,18 @@
   async function init() {
     const [{ scene, layers }] = await Promise.all([
       fetchScene(),
-      loadScript(`${root}vendor/maplibre-gl/maplibre-gl.js`),
-      loadStyle(`${root}vendor/maplibre-gl/maplibre-gl.css`),
+      loadScript(assets.script),
+      loadStyle(assets.style),
     ]);
     const routes = layers.routes.map((feature) => buildRoute(scene, feature));
     const container = document.createElement("div");
     container.className = "scene-map";
     frame.appendChild(container);
+    // Sans dimensions (feuille de style absente ou périmée), MapLibre ne peut pas calculer sa vue.
+    if (!container.clientWidth || !container.clientHeight) {
+      container.remove();
+      throw new Error("le cadre de la carte n'a pas de dimensions");
+    }
     const map = createMap(container, scene, layers, routes);
     // À l'événement « load », la carte a déjà été dessinée une fois en entier : elle peut apparaître.
     map.once("load", () => {

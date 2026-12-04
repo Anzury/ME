@@ -8,6 +8,7 @@ Aucune dépendance : Python 3.11 ou plus récent suffit.
 """
 
 import argparse
+import hashlib
 import html
 import json
 import math
@@ -221,6 +222,16 @@ def refresh_publications(idhal):
 
 def esc(text):
     return html.escape(str(text), quote=True)
+
+
+def asset(root, path):
+    """L'adresse d'un fichier de static/, suivie d'une empreinte de son contenu.
+
+    L'empreinte change avec le fichier. Une page récente ne peut donc pas être affichée avec la feuille
+    de style ou le script d'une version précédente, restés dans le cache du navigateur.
+    """
+    digest = hashlib.sha256((ROOT / "static" / path).read_bytes()).hexdigest()[:10]
+    return f"{root}static/{path}?v={digest}"
 
 
 def loc(value, lang):
@@ -439,11 +450,18 @@ def render_scene(lang, root):
         "demand": t["scene_demand"],
         "route": t["scene_route"],
         "categories": t["categories"],
+        # Les fichiers que static/map.js charge quand la carte peut s'afficher.
+        "assets": {
+            "scene": asset(root, "scene/lorient.json"),
+            "geometry": asset(root, "scene/lorient.bin"),
+            "script": asset(root, "vendor/maplibre-gl/maplibre-gl.js"),
+            "style": asset(root, "vendor/maplibre-gl/maplibre-gl.css"),
+        },
     }
     labels_json = json.dumps(labels, ensure_ascii=False).replace("</", "<\\/")
     tools = f'<a href="{TOOLS_URL}">MAMUT-routing-tools</a>'
     return f"""
-    <figure class="scene" data-scene="{root}static/">
+    <figure class="scene" data-scene>
       <p class="scene-kicker">{esc(t["scene_kicker"])}</p>
       <div class="scene-frame">
         <svg class="scene-poster" viewBox="0 0 {size} {size}" role="img" aria-label="{esc(t["scene_alt"].format(**numbers))}">
@@ -517,6 +535,10 @@ def render_page(lang, content, pubs, template):
     values |= {
         "lang": lang,
         "root": root,
+        "favicon": esc(asset(root, "favicon.svg")),
+        "css": esc(asset(root, "style.css")),
+        "site_js": esc(asset(root, "site.js")),
+        "map_js": esc(asset(root, "map.js")),
         "name": esc(site["name"]),
         "name_html": f'{esc(first)} <span class="grad">{esc(last)}</span>' if first else esc(last),
         "title": esc(f"{site['name']} · {intro['role']}"),
