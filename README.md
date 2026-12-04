@@ -13,9 +13,10 @@ L'habillage reprend celui du site [MAMUT-routing](https://mamut-routing.univ-ubs
 | les libellés de l'interface (« Abstract », noms des rubriques…) | le dictionnaire `UI` en tête de `build.py` |
 | la structure de la page | `templates/page.html` |
 | l'apparence, y compris les couleurs de la carte | `static/style.css` |
-| le comportement de la carte 3D (caméra, animation, limites de la vue) | `static/map.js` |
+| le comportement de la carte 3D (caméra, animation des camions, limites de la vue) | `static/map.js` |
 | l'effacement de la présentation au défilement | `static/site.js` (et `.hero` dans `static/style.css`) |
 | l'instance affichée dans l'en-tête | `tools/build_scene.py` (voir plus bas) |
+| le camion des tournées | `tools/build_truck.py`, avec Blender (voir plus bas) |
 
 Chaque texte de `content.toml` existe en deux versions, `en` et `fr`. Les champs facultatifs de `[site]` (courriel, Google Scholar, LinkedIn, CV) n'apparaissent sur le site que s'ils sont remplis. Pour proposer un CV, déposer le PDF dans `static/` et indiquer son chemin dans `cv`.
 
@@ -44,14 +45,23 @@ Ce que HAL ne sait pas se déclare dans la section `[pubs]` de `content.toml` : 
 
 Le fond de l'en-tête affiche une instance CVRP de 100 clients à Lorient, générée et résolue avec [MAMUT-routing-tools](https://github.com/ANR-MAMUT/MAMUT-routing-tools), dans la ville en relief rendue avec MapLibre GL JS. La page montre d'abord un dessin SVG de la solution ; la carte 3D le remplace quand le navigateur le permet, et le dessin reste en place sans JavaScript, sans WebGL ou en mode économie de données.
 
+L'animation tourne en boucle. La solution complète s'affiche d'abord, vue de loin. Puis les camions quittent le dépôt l'un après l'autre, chacun chargé de la demande de sa tournée. Un camion s'arrête chez chaque client : ses caisses disparaissent à mesure de la demande livrée, et l'aiguille du client s'élève à ce moment-là. Il rentre au dépôt à vide.
+
+Les camions roulent à la limite de vitesse de chaque rue : celle que MAMUT-routing-tools donne à chaque classe de route pour calculer les temps de trajet de l'instance, de 10 km/h dans une rue piétonne à 90 km/h sur un grand axe. Ils accélèrent et freinent comme un camion. Ils ne suivent pas le tracé de la tournée au mètre près : ils roulent à droite de la rue, arrondissent leurs virages en ralentissant, et font demi-tour en décrivant une boucle quand ils repartent par où ils sont venus. Le tout est passé en accéléré, trois fois plus vite que la réalité : un tour d'animation dure une douzaine de minutes.
+
+Pendant ce temps, la caméra passe d'un camion à l'autre. Elle descend à hauteur de rue, suit un camion une trentaine de secondes, remonte montrer toute l'instance quelques secondes, puis redescend vers un autre camion, tant qu'il reste des livraisons à voir. Elle choisit de préférence un camion qui livre un client pendant sa visite, puis celui qu'elle a le moins suivi, et ne quitte pas un camion au milieu d'une livraison. Chaque tour s'ouvre sur un camion différent, en commençant par celui qui atteint son premier client le plus tôt.
+
+De loin, les camions sont des pions : agrandis, posés par-dessus la ville. De près, ils roulent dans les rues : deux fois plus grands que nature, et cachés par les bâtiments qui sont devant eux (il n'en reste alors qu'une silhouette, pour ne pas les perdre de vue). Les aiguilles des clients s'affinent de la même façon quand la caméra s'approche.
+
 La carte reste à l'écran pendant que la page défile : la présentation monte et s'efface, puis l'encart de l'instance et les commandes de la carte apparaissent, et la carte devient manipulable (glisser pour déplacer, clic droit pour tourner et incliner, Ctrl + molette pour zoomer). Une invitation en bas de l'écran indique d'abord de faire défiler vers la carte, puis vers la rubrique suivante.
 
 La ville n'est reprise que sur un disque de 7,5 km de rayon autour de la solution (`DATA_RADIUS` dans le script, détaillée jusqu'à `DETAIL_RADIUS` et simplifiée au-delà). `static/map.js` empêche la caméra d'en montrer le bord : le zoom arrière s'arrête à la vue d'ensemble, et la vue se resserre d'elle-même quand on l'incline. Sur un écran étroit, la vue d'ensemble ne montre donc qu'une partie de la solution.
 
-La scène tient en deux fichiers versionnés, que la construction du site se contente de lire :
+La scène tient en trois fichiers versionnés, que la construction du site se contente de lire :
 
-- `static/scene/lorient.json` : l'instance, les clients, les tournées et le dessin de repli ;
-- `static/scene/lorient.bin` : la géométrie (bâtiments, eau, rues, tracé des tournées), compressée.
+- `static/scene/lorient.json` : l'instance, les clients, les tournées (avec l'ordre de visite des clients et les limites de vitesse le long du trajet) et le dessin de repli ;
+- `static/scene/lorient.bin` : la géométrie (bâtiments, eau, rues, tracé des tournées), compressée ;
+- `static/scene/truck.bin` : le camion (voir « Le camion »), compressé.
 
 Pour les régénérer, par exemple avec une autre instance, il faut [uv](https://docs.astral.sh/uv/) et un dépôt MAMUT-routing dont l'environnement est installé (`uv sync`) :
 
@@ -59,7 +69,42 @@ Pour les régénérer, par exemple avec une autre instance, il faut [uv](https:/
 uv run tools/build_scene.py --mamut-root ~/chemin/vers/MAMUT-routing
 ```
 
-Le script appelle `mamut-tools generate single` puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, changer l'emprise `SCENE` déclenche un nouveau téléchargement, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
+Le script appelle `mamut-tools generate single` puis `mamut-tools solve`, trace les tournées le long des rues avec le moteur de graphe routier des outils et y lit la limite de vitesse de chaque rue, puis télécharge la ville : les bâtiments et leurs hauteurs dans la BD TOPO de l'IGN, le trait de côte, l'eau, les espaces verts, les rues et les voies ferrées dans OpenStreetMap. Les paramètres de l'instance (ville, nombre de clients, graines, temps de calcul) sont en tête du script, dans `INSTANCE`. Les téléchargements et la solution sont gardés dans `.cache/scene/` : `--resolve` relance le solveur, changer l'emprise `SCENE` déclenche un nouveau téléchargement, et supprimer le dossier force à tout reprendre. Rien n'est écrit dans le dépôt MAMUT-routing.
+
+### Le camion
+
+Le camion est modélisé dans [Blender](https://www.blender.org/) par un script, `tools/build_truck.py` : un porteur à plateau chargé de seize caisses, à sa taille réelle. Le script se lance avec Blender, sans interface (testé avec Blender 5.3) :
+
+```bash
+blender --background --python tools/build_truck.py
+```
+
+Si `blender` n'est pas dans le `PATH`, donner le chemin complet de l'exécutable (sous Windows, `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`). Le script écrit deux fichiers versionnés :
+
+- `models/truck.blend` : le modèle, à ouvrir dans Blender pour le regarder ou le retoucher ;
+- `static/scene/truck.bin` : le maillage que la carte dessine, environ 1 700 triangles pour 13 Ko.
+
+Les dimensions et les matières sont en tête du script. Ajouter `-- --preview apercu.png` rend une image du camion, et `--load 0.4` n'y garde que 40 % du chargement.
+
+Un modèle retouché à la main se réexporte sans être reconstruit :
+
+```bash
+blender --background models/truck.blend --python tools/build_truck.py -- --export
+```
+
+L'export suit trois conventions, rappelées en tête du script : seule la collection `truck` est exportée ; les objets dont le nom commence par `crate` sont les caisses, déchargées dans l'ordre inverse de leurs noms ; le nom de la matière de chaque face (`body`, `cargo`, `trim`, `dark`…) choisit sa couleur sur la carte. La cabine et les caisses prennent la couleur de la tournée ; les autres couleurs sont les variables `--map-vehicle*` de `static/style.css`.
+
+Sur la carte, `static/map.js` dessine les camions avec un calque WebGL. Ses réglages sont en tête du fichier :
+
+- `TRUCK_PIXELS` : la longueur à l'écran d'un camion vu de loin, où il est agrandi pour rester lisible ;
+- `TRUCK_SCALE` : sa taille vu de près, en multiple de sa taille réelle. À 2, il tient entre les bâtiments de la plupart des rues ;
+- `GHOST` : l'opacité de la silhouette qui reste visible quand un bâtiment cache le camion ;
+- `PACE` : l'accéléré. À 3, une seconde à l'écran vaut trois secondes de conduite : un camion suivi de près avance alors à peine plus vite, compté en longueurs de camion, qu'un vrai. À 1, l'animation est en temps réel (la plus longue tournée dure alors près d'une demi-heure) ;
+- `ACCEL` : l'accélération et le freinage d'un camion ;
+- `TURNING`, `AHEAD` et `CORNER` : la ligne que suit un camion dans ses virages. `TURNING` est son rayon de braquage (plus grand, les virages et les demi-tours sont plus amples, mais mordent davantage sur les bâtiments), `AHEAD` la distance à laquelle il vise sa voie devant lui, `CORNER` l'accélération qu'il accepte de côté, qui fixe sa vitesse en virage ;
+- `DWELL` et `GAP` : la durée d'une livraison et l'écart entre deux départs, à l'écran ;
+- `STAY`, `GLANCE` et `LINGER` : le temps que la caméra passe près d'un camion, celui qu'elle passe sur la vue d'ensemble avant le suivant, et celui qu'elle accepte d'attendre pour voir finir une livraison ;
+- `CLOSE_SPAN`, `CLOSE_PITCH` et `FOLLOW` : la largeur de terrain que montre la caméra quand elle suit un camion, son inclinaison, et la durée sur laquelle elle lisse le trajet du camion.
 
 ## Mise en ligne
 

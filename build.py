@@ -66,7 +66,7 @@ UI = {
         "stat_projects": "Projects",
         "scene_kicker": "A routing problem, in Lorient",
         "scene_alt": "Map of Lorient and its surroundings seen from above: {k} vehicle routes leave a central depot and serve {n} customers along the streets.",
-        "scene_caption": "{n} customers served by {k} vehicles from one depot, the star. The instance was generated from OpenStreetMap and solved with {tools}. Each needle is as tall as the customer's demand.",
+        "scene_caption": "{n} customers served by {k} vehicles from one depot, the star. The instance was generated from OpenStreetMap and solved with {tools}. Each needle is as tall as the customer's demand, and rises when the truck unloads it.",
         "scene_meta": "CVRP · travel-time metric · n = {n} · {k} routes · {km} km · {time} of driving",
         "scene_data": "Map data: © OpenStreetMap contributors, IGN BD TOPO®.",
         "scene_map": "3D map of Lorient with the vehicle routes. Drag or use the arrow keys to move, right-drag to rotate and tilt.",
@@ -130,7 +130,7 @@ UI = {
         "stat_projects": "Projets",
         "scene_kicker": "Un problème de tournées, à Lorient",
         "scene_alt": "Plan de Lorient et de ses environs vu de dessus : {k} tournées de véhicules partent d'un dépôt central et desservent {n} clients en suivant les rues.",
-        "scene_caption": "{n} clients desservis par {k} véhicules depuis un dépôt, l'étoile. L'instance a été générée à partir d'OpenStreetMap et résolue avec {tools}. Chaque aiguille est aussi haute que la demande du client.",
+        "scene_caption": "{n} clients desservis par {k} véhicules depuis un dépôt, l'étoile. L'instance a été générée à partir d'OpenStreetMap et résolue avec {tools}. Chaque aiguille est aussi haute que la demande du client, et s'élève quand le camion la décharge.",
         "scene_meta": "CVRP · métrique de temps de trajet · n = {n} · {k} tournées · {km} km · {time} de conduite",
         "scene_data": "Données cartographiques : © les contributeurs d'OpenStreetMap, IGN BD TOPO®.",
         "scene_map": "Carte 3D de Lorient avec les tournées de véhicules. Glisser ou flèches du clavier pour se déplacer, clic droit pour faire tourner et incliner.",
@@ -462,6 +462,7 @@ def render_scene(lang, root):
         "assets": {
             "scene": asset(root, "scene/lorient.json"),
             "geometry": asset(root, "scene/lorient.bin"),
+            "truck": asset(root, "scene/truck.bin"),  # le camion, écrit par tools/build_truck.py
             "script": asset(root, "vendor/maplibre-gl/maplibre-gl.js"),
             "style": asset(root, "vendor/maplibre-gl/maplibre-gl.css"),
         },

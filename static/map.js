@@ -7,11 +7,18 @@
    en place sans WebGL ou en mode économie de données.
 
    Les données viennent de tools/build_scene.py : static/scene/lorient.json (l'instance) et
-   static/scene/lorient.bin (la géométrie). Les couleurs sont lues dans la feuille de style
-   (variables --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
+   static/scene/lorient.bin (la géométrie). Le camion vient de tools/build_truck.py, qui le modélise
+   dans Blender : static/scene/truck.bin. Les couleurs sont lues dans la feuille de style (variables
+   --map-* et --route-*), qui reste le seul endroit où elles sont écrites.
 
-   L'animation tourne en boucle : la solution complète vue de loin, puis les véhicules quittent le
-   dépôt pendant que la caméra descend tourner au-dessus des rues, et remonte à leur retour.
+   L'animation tourne en boucle : la solution complète vue de loin, puis les camions quittent le
+   dépôt l'un après l'autre. Chaque camion part chargé de sa tournée, roule à la limite de vitesse de
+   chaque rue (en accéléré, voir PACE) et s'arrête chez chaque client : ses caisses disparaissent à
+   mesure de la demande livrée, et l'aiguille du client s'élève à ce moment-là. La caméra descend
+   à hauteur de rue pour suivre un camion un moment, remonte montrer la vue d'ensemble quelques
+   secondes, puis redescend vers un autre, tant qu'il reste des livraisons à voir. Chaque tour
+   s'ouvre sur un camion différent. De loin, les camions sont des pions agrandis ; de près, ils
+   roulent entre les bâtiments.
 
    La carte occupe toute la largeur de la page, derrière la présentation. Elle ne se manipule
    qu'une fois celle-ci effacée par le défilement (classe .is-focus posée par static/site.js). La
@@ -27,18 +34,49 @@
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   const ROUTE_COLORS = 12; // nombre de variables --route-* de la feuille de style
-  const SPEED = 520; // vitesse des véhicules dans l'animation, en mètres par seconde
+  // Les camions roulent à la limite de vitesse de chaque rue, et l'animation passe leur trajet en
+  // accéléré : une seconde à l'écran vaut PACE secondes de conduite. Suivi de près, un camion est
+  // dessiné TRUCK_SCALE fois plus grand que nature : à ce rythme, il avance à peine plus vite, compté
+  // en longueurs de camion, qu'un vrai. À 1, l'animation est en temps réel.
+  const PACE = 3;
+  const ACCEL = 1.5; // accélération et freinage d'un camion, en m/s² (avant l'accéléré)
+  const DWELL = 1.5; // durée d'une livraison à l'écran, en secondes
+  const GAP = 1.5; // écart entre deux départs du dépôt à l'écran, en secondes
+  const RISE = 1; // temps que met l'aiguille d'un client livré à s'élever, en secondes
+  // La ligne de conduite d'un camion (voir driveLine) : elle se calcule par pas de STEP mètres, en
+  // visant la voie AHEAD mètres plus loin, sans tourner plus court que le rayon TURNING, en mètres.
+  const STEP = 0.5;
+  const AHEAD = 9;
+  const TURNING = 4.5;
+  const CORNER = 2; // accélération qu'un camion accepte de côté, en m/s² : elle fixe sa vitesse en virage
+  const POP = 0.4; // durée de l'apparition d'un camion au dépôt, et de sa disparition, en secondes
+  // De loin, un camion est un pion : il mesure TRUCK_PIXELS pixels de long et se dessine par-dessus la
+  // ville. De près, il roule dans la rue : TRUCK_SCALE fois sa taille réelle, caché par les bâtiments
+  // qui sont devant lui. Il passe de l'un à l'autre entre les deux niveaux de zoom de TRUCK_ZOOMS.
+  const TRUCK_ZOOMS = [12.5, 17];
+  const TRUCK_PIXELS = 26;
+  const TRUCK_SCALE = 2;
+  const GHOST = 0.3; // opacité de la silhouette d'un camion vu de près, là où un bâtiment le cache
+  const NEEDLES = [5.5, 1.6]; // rayon de l'aiguille d'un client, en mètres : vue de loin, puis vue de près
+  const NEEDLE_LAYERS = ["spikes", "spikes-near"]; // les calques de ces deux aiguilles
+  const LANE = 0.35; // décalage d'un camion vers la droite de sa route, en largeurs de camion
+  const LIGHT = [-0.353, -0.504, 0.788]; // direction de la lumière (est, nord, haut) : celle de la carte
   const HOLD = 6000; // durée pendant laquelle la solution complète reste affichée, en ms
-  const FADE = 900; // durée du fondu avant que les véhicules repartent, en ms
+  const FADE = 900; // durée du fondu avant que les camions repartent, en ms
   const DIVE = 5000; // durée d'une descente ou d'une remontée de la caméra, en ms
   const ORBIT = 1.8; // rotation de la caméra, en degrés par seconde
+  const FOLLOW = 2; // la caméra lisse le trajet du camion qu'elle suit sur cette durée, avant et après l'instant présent, en secondes
+  const STAY = 30000; // durée pendant laquelle la caméra reste près d'un même camion, en ms
+  const LINGER = 8000; // temps que la caméra accepte d'attendre la fin d'une livraison avant de quitter un camion, en ms
+  const GLANCE = 4000; // durée de la vue d'ensemble entre deux camions suivis, en ms
   const IDLE = 7000; // délai avant que la caméra reprenne son programme quand le visiteur l'a déplacée, en ms
   const BEARING = -24; // orientation de départ
   const WIDE_PITCH = [25, 60]; // inclinaison de la vue d'ensemble : dans un cadre en hauteur, dans un cadre très large
-  const CLOSE_PITCH = 60; // inclinaison de la vue rapprochée
+  const CLOSE_PITCH = 50; // inclinaison de la vue rapprochée : assez basse pour voir le fond des rues
   const MAX_PITCH = 64; // inclinaison maximale : au-delà, la vue porte trop loin pour le disque de ville
   const EDGE = 2500; // distance minimale du point visé au bord du disque de ville, en mètres
-  const CLOSE_SPAN = 880; // largeur de terrain visible au centre de la vue rapprochée, en mètres
+  const CLOSE_SPAN = 265; // largeur de terrain visible au centre de la vue rapprochée, en mètres…
+  const CLOSE_SCALE = 3.8; // … sans descendre sous cette échelle, en pixels par mètre : sur un écran étroit, le camion reste lisible
   const FOV = 36.87; // angle de champ vertical de MapLibre, en degrés
   const FOCUS = 0.8; // part du fondu de la présentation à partir de laquelle la carte se manipule (site.js)
 
@@ -78,18 +116,21 @@
   }
 
   async function fetchScene() {
-    const [scene, packed] = await Promise.all([
+    const inflated = async (url, name) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${name} : ${response.status}`);
+      const stream = response.body.pipeThrough(new DecompressionStream("deflate-raw"));
+      return new Response(stream).arrayBuffer();
+    };
+    const [scene, packed, truck] = await Promise.all([
       fetch(assets.scene).then((response) => {
         if (!response.ok) throw new Error(`lorient.json : ${response.status}`);
         return response.json();
       }),
-      fetch(assets.geometry).then((response) => {
-        if (!response.ok) throw new Error(`lorient.bin : ${response.status}`);
-        const stream = response.body.pipeThrough(new DecompressionStream("deflate-raw"));
-        return new Response(stream).arrayBuffer();
-      }),
+      inflated(assets.geometry, "lorient.bin"),
+      inflated(assets.truck, "truck.bin"),
     ]);
-    return { scene, layers: unpack(new Uint8Array(packed), scene) };
+    return { scene, layers: unpack(new Uint8Array(packed), scene), truck: unpackTruck(truck) };
   }
 
   /* Lit le format écrit par pack() dans tools/build_scene.py : des entiers de longueur variable,
@@ -138,6 +179,59 @@
     return layers;
   }
 
+  const STRIDE = 11; // nombres par sommet du camion : position, normale, matière, origine et numéro de sa caisse
+
+  /* Lit le format écrit par export() dans tools/build_truck.py : des triangles dont chaque sommet
+     porte sa position et sa normale, le numéro de sa matière et celui de sa caisse (0 hors des
+     caisses). Le tableau renvoyé est celui que lit la carte graphique : STRIDE nombres par sommet,
+     en mètres, l'avant du camion vers +X et le haut vers +Z. */
+  function unpackTruck(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    if (String.fromCharCode(...bytes.subarray(0, 4)) !== "TRK1") throw new Error("truck.bin : format inconnu");
+    const count = view.getUint32(4, true);
+    const quantum = view.getFloat32(8, true);
+    const materials = new Array(bytes[12]);
+    const anchors = new Array(bytes[13]);
+    let position = 14;
+    for (let index = 0; index < materials.length; index += 1) {
+      const end = position + 1 + bytes[position];
+      materials[index] = String.fromCharCode(...bytes.subarray(position + 1, end));
+      position = end;
+    }
+    const point = () => {
+      const values = [0, 2, 4].map((shift) => view.getInt16(position + shift, true) * quantum);
+      position += 6;
+      return values;
+    };
+    for (let index = 0; index < anchors.length; index += 1) anchors[index] = point();
+    const vertices = new Float32Array(count * STRIDE);
+    const low = [Infinity, Infinity]; // l'emprise du camion au sol
+    const high = [-Infinity, -Infinity];
+    for (let index = 0; index < count; index += 1) {
+      const at = index * STRIDE;
+      const corner = point();
+      const normal = [0, 1, 2].map((axis) => view.getInt8(position + axis) / 127);
+      const crate = bytes[position + 4];
+      vertices.set([...corner, ...normal, bytes[position + 3]], at);
+      if (crate) vertices.set([...anchors[crate - 1], crate], at + 7);
+      position += 6;
+      for (const axis of [0, 1]) {
+        low[axis] = Math.min(low[axis], corner[axis]);
+        high[axis] = Math.max(high[axis], corner[axis]);
+      }
+    }
+    return {
+      vertices,
+      count,
+      materials,
+      crates: anchors.length,
+      length: high[0] - low[0],
+      width: high[1] - low[1],
+      centre: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2],
+    };
+  }
+
   /* ── Géométrie ─────────────────────────────────────────────────────────── */
 
   const collection = (features) => ({ type: "FeatureCollection", features });
@@ -169,6 +263,9 @@
     return [lon + east / scene.unit / scene.scale[0], lat + north / scene.unit / scene.scale[1]];
   }
 
+  /* L'identifiant de l'aiguille d'un client : la large (`slim` vaut 0) ou la fine (1). */
+  const needleId = (scene, node, slim) => slim * scene.nodes.length + node + 1;
+
   /* Un polygone régulier autour d'un point, de rayon donné en mètres (une étoile si `inner` est fourni). */
   function ring(scene, centre, radius, sides, inner) {
     const points = [];
@@ -182,13 +279,16 @@
     return [points];
   }
 
-  /* Une tournée : sa ligne complète et la distance cumulée, en mètres, à chacun de ses points. */
+  /* Une tournée : sa ligne complète, la distance cumulée, en mètres, à chacun de ses points, et ses
+     arrêts. La ligne compte un arc par trajet : chacun, sauf le dernier, finit chez un client. */
   function buildRoute(scene, feature) {
     const [perLon, perLat] = scene.scale;
+    const order = scene.routes[feature.attr].order; // les clients, dans l'ordre de visite
     const coordinates = [];
     const along = [];
+    const stops = [];
     let distance = 0;
-    for (const arc of feature.parts) {
+    for (const [number, arc] of feature.parts.entries()) {
       for (let index = 0; index < arc.length; index += 1) {
         const point = arc[index];
         const last = coordinates[coordinates.length - 1];
@@ -200,25 +300,215 @@
         coordinates.push(point);
         along.push(distance);
       }
+      // `vertex` : le rang, dans la ligne, du point où le camion livre ce client.
+      if (number < order.length) stops.push({ node: order[number], at: distance, vertex: coordinates.length - 1 });
     }
-    return { index: feature.attr, coordinates, along, length: distance };
+    const limits = scene.routes[feature.attr].limits; // (distance en mètres, limite en km/h à partir de là)
+    return { index: feature.attr, coordinates, along, length: distance, stops, limits };
   }
 
-  function pointAt(route, distance) {
-    const { coordinates, along } = route;
-    if (distance <= 0) return coordinates[0];
-    if (distance >= route.length) return coordinates[coordinates.length - 1];
-    let low = 0;
-    let high = along.length - 1;
-    while (high - low > 1) {
-      const middle = (low + high) >> 1;
-      if (along[middle] <= distance) low = middle;
-      else high = middle;
+  /* La ligne de conduite d'une tournée : le chemin que suit le milieu du camion, par pas de STEP
+     mètres. Le tracé de la tournée passe au milieu des rues et tourne à angle vif ; un camion, lui,
+     roule à droite, arrondit ses virages et fait demi-tour en décrivant une boucle.
+
+     La ligne se calcule en faisant rouler un véhicule simple : à chaque pas, il avance droit devant
+     lui et tourne vers le point de sa voie situé AHEAD mètres plus loin, sans jamais braquer plus
+     court que TURNING. Il s'arrête chez chaque client, tourné comme il est arrivé : s'il doit
+     repartir par où il est venu, la même règle lui fait faire demi-tour.
+
+     `lane` est le décalage de la voie à droite du tracé, en mètres. Le résultat donne, pour chaque
+     point : sa position en mètres autour du centre de la scène (`x`, `y`), le cap, la courbure
+     (`bend`), la distance parcourue (`along`), la distance correspondante sur le tracé de la tournée
+     (`ref`) et si le camion y reste le temps d'une livraison (`dwell`). */
+  function driveLine(scene, route, lane) {
+    const scale = [scene.scale[0] * scene.unit, scene.scale[1] * scene.unit]; // mètres par degré
+    const points = route.coordinates.map((point) => [0, 1].map((axis) => (point[axis] - scene.centre[axis]) * scale[axis]));
+    const line = { x: [], y: [], heading: [], bend: [], along: [], ref: [], dwell: [] };
+    let [x, y, heading, driven] = [0, 0, 0, 0];
+    const mark = (bend, ref) => {
+      line.x.push(x);
+      line.y.push(y);
+      line.heading.push(heading);
+      line.bend.push(bend);
+      line.along.push(driven);
+      line.ref.push(ref);
+      line.dwell.push(0);
+    };
+    let first = 0;
+    [...route.stops.map((stop) => stop.vertex), points.length - 1].forEach((last, leg) => {
+      // Le trajet jusqu'à l'arrêt suivant : ses points, la direction et la longueur de chaque segment.
+      const path = points.slice(first, last + 1);
+      const count = path.length - 1;
+      const cum = [0];
+      const dirs = [];
+      for (let index = 0; index < count; index += 1) {
+        const [dx, dy] = [path[index + 1][0] - path[index][0], path[index + 1][1] - path[index][1]];
+        const length = Math.hypot(dx, dy);
+        dirs.push([dx / length, dy / length]);
+        cum.push(cum[index] + length);
+      }
+      const total = cum[count];
+      let segment = 0; // le segment du trajet le plus proche du véhicule
+      let done = 0; // la distance déjà couverte sur le trajet
+      /* Le point de la voie à `distance` mètres du début du trajet. */
+      const aim = (distance) => {
+        let index = segment;
+        while (index < count - 1 && cum[index + 1] < distance) index += 1;
+        const [ux, uy] = dirs[index];
+        const t = Math.min(distance, total) - cum[index];
+        return [path[index][0] + ux * t + lane * uy, path[index][1] + uy * t - lane * ux];
+      };
+      if (leg === 0) {
+        [x, y] = count ? aim(0) : points[0];
+        heading = count ? Math.atan2(dirs[0][1], dirs[0][0]) : 0;
+        mark(0, 0);
+      }
+      const [endX, endY] = count ? aim(total) : [x, y];
+      for (let guard = count ? Math.ceil((2 * total + 200) / STEP) : 0; guard > 0; guard -= 1) {
+        // Où en est le véhicule sur son trajet : le point le plus proche de lui, sans jamais reculer.
+        let nearest = Infinity;
+        for (let index = segment; index < count && cum[index] <= done + 2 * AHEAD; index += 1) {
+          const [ux, uy] = dirs[index];
+          const low = Math.max(0, done - cum[index]);
+          const high = cum[index + 1] - cum[index];
+          const t = Math.min(high, Math.max(low, (x - path[index][0]) * ux + (y - path[index][1]) * uy));
+          const gap = Math.hypot(x - path[index][0] - ux * t, y - path[index][1] - uy * t);
+          if (gap < nearest - 1e-9) [nearest, segment, done] = [gap, index, cum[index] + t];
+        }
+        // Arrivé : le véhicule vise la fin du trajet et vient de la dépasser.
+        const [ux, uy] = dirs[count - 1];
+        if (done + AHEAD >= total && (x - endX) * ux + (y - endY) * uy >= 0) break;
+        const [aimX, aimY] = aim(done + AHEAD);
+        const gap = Math.hypot(aimX - x, aimY - y);
+        let turn = Math.atan2(aimY - y, aimX - x) - heading;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        // Vers un point derrière lui, le véhicule braque à fond ; sinon, juste assez pour l'atteindre.
+        let bend = 0;
+        if (Math.abs(turn) > Math.PI / 2) bend = Math.sign(turn) / TURNING;
+        else if (gap > 1) bend = Math.max(-1 / TURNING, Math.min(1 / TURNING, (2 * Math.sin(turn)) / gap));
+        heading += bend * STEP;
+        x += STEP * Math.cos(heading);
+        y += STEP * Math.sin(heading);
+        driven += STEP;
+        mark(Math.abs(bend), route.along[first] + done);
+      }
+      line.ref[line.ref.length - 1] = route.along[last];
+      if (leg < route.stops.length) {
+        // La livraison : deux points au même endroit, entre lesquels le camion attend.
+        route.stops[leg].sample = line.x.length - 1;
+        line.dwell[line.dwell.length - 1] = 1;
+        mark(0, route.along[last]);
+      }
+      first = last;
+    });
+    return line;
+  }
+
+  /* Le programme d'un camion le long de sa ligne de conduite, en secondes d'animation depuis son
+     départ. Il roule à la limite de vitesse de chaque rue, moins vite dans les virages serrés, en
+     accélérant et en freinant à l'avance, et s'immobilise le temps de chaque livraison. Le programme
+     donne l'heure de passage et la vitesse en chaque point de la ligne ; entre deux points,
+     l'accélération est constante. Le chargement est compté en caisses : `model.crates` pour un
+     camion plein. */
+  function planRoute(scene, route, model) {
+    const line = driveLine(scene, route, LANE * model.width * TRUCK_SCALE);
+    const count = line.x.length;
+    const acceleration = ACCEL * PACE * PACE; // en mètres par seconde d'animation, par seconde d'animation
+    // La vitesse permise en chaque point : la limite de la rue et celle du virage, dont la courbure
+    // est moyennée sur quelques mètres.
+    const cap = new Float64Array(count);
+    const reach = Math.round(4 / STEP);
+    let section = 0;
+    for (let index = 0; index < count; index += 1) {
+      while (section + 1 < route.limits.length && route.limits[section + 1][0] <= line.ref[index]) section += 1;
+      let bend = 0;
+      for (let near = index - reach; near <= index + reach; near += 1) bend += line.bend[near] || 0;
+      const corner = Math.sqrt(CORNER / Math.max(bend / (2 * reach + 1), 1e-4));
+      cap[index] = Math.min(route.limits[section][1] / 3.6, corner) * PACE;
     }
-    const t = (distance - along[low]) / (along[high] - along[low] || 1);
-    const a = coordinates[low];
-    const b = coordinates[high];
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    // La vitesse en chaque point : nulle au départ, à l'arrivée et aux deux bouts d'une livraison,
+    // et ailleurs ce que permettent l'accélération depuis le point précédent, puis le freinage
+    // avant le suivant.
+    const speed = new Float64Array(count);
+    const gain = (from, index) => Math.sqrt(speed[from] ** 2 + 2 * acceleration * Math.abs(line.along[index] - line.along[from]));
+    for (let index = 1; index < count - 1; index += 1) {
+      speed[index] = line.dwell[index] || line.dwell[index - 1] ? 0 : Math.min(cap[index], gain(index - 1, index));
+    }
+    for (let index = count - 2; index > 0; index -= 1) speed[index] = Math.min(speed[index], gain(index + 1, index));
+    const time = new Float64Array(count);
+    for (let index = 0; index < count - 1; index += 1) {
+      const length = line.along[index + 1] - line.along[index];
+      const pace = speed[index] + speed[index + 1];
+      let duration = pace ? (2 * length) / pace : 2 * Math.sqrt(length / acceleration);
+      if (line.dwell[index]) duration = DWELL;
+      time[index + 1] = time[index] + duration;
+    }
+    const perUnit = model.crates / scene.capacity; // caisses par unité de demande
+    for (const stop of route.stops) {
+      stop.time = time[stop.sample]; // l'heure d'arrivée chez le client
+      stop.unload = scene.nodes[stop.node][2] * perUnit;
+    }
+    Object.assign(route, { line, speed, time, duration: time[count - 1] });
+    route.load = route.stops.reduce((sum, stop) => sum + stop.unload, 0);
+  }
+
+  /* Où en est un camion `time` secondes après son départ : sa position, son cap, la distance
+     correspondante sur le tracé de sa tournée, son chargement, en caisses, et s'il est à l'arrêt
+     chez un client. */
+  function advance(scene, route, time) {
+    const { line, speed } = route;
+    const last = line.x.length - 1;
+    // Le point de la ligne que le camion a passé en dernier, et la part du chemin faite vers le suivant.
+    let low = 0;
+    let part = 0;
+    if (time >= route.duration) low = last;
+    else if (time > 0) {
+      let high = last - 1;
+      while (low < high) {
+        const middle = (low + high + 1) >> 1;
+        if (route.time[middle] <= time) low = middle;
+        else high = middle - 1;
+      }
+      const length = line.along[low + 1] - line.along[low];
+      if (length > 0) {
+        const t = time - route.time[low];
+        const change = (speed[low + 1] ** 2 - speed[low] ** 2) / (2 * length);
+        part = Math.min(1, (speed[low] * t + (change * t * t) / 2) / length);
+      }
+    }
+    const high = Math.min(low + 1, last);
+    const at = (values) => values[low] + (values[high] - values[low]) * part;
+    return {
+      at: [
+        scene.centre[0] + at(line.x) / (scene.scale[0] * scene.unit),
+        scene.centre[1] + at(line.y) / (scene.scale[1] * scene.unit),
+      ],
+      heading: at(line.heading),
+      distance: at(line.ref),
+      load: route.stops.reduce((load, stop) => load - stop.unload * smooth((time - stop.time) / DWELL), route.load),
+      waiting: Boolean(line.dwell[low]) && time > 0 && time < route.duration,
+    };
+  }
+
+  /* Le point que vise la caméra quand elle suit un camion, `time` secondes après son départ : la
+     moyenne de ses positions de FOLLOW secondes avant à FOLLOW secondes après, l'instant présent
+     comptant le plus. La caméra glisse ainsi le long de la tournée sans s'arrêter ni repartir à
+     chaque livraison, et le camion reste près du centre de l'image. Avant le départ comme après le
+     retour, ce point est le dépôt. */
+  function focus(scene, route, time) {
+    // Positions lues de chaque côté de l'instant présent : assez pour que la caméra ne tressaute pas.
+    const samples = 48;
+    const sum = [0, 0];
+    let total = 0;
+    for (let index = -samples; index <= samples; index += 1) {
+      const shift = index / (samples + 1);
+      const weight = 1 + Math.cos(Math.PI * shift);
+      const point = advance(scene, route, time + shift * FOLLOW).at;
+      sum[0] += weight * point[0];
+      sum[1] += weight * point[1];
+      total += weight;
+    }
+    return [sum[0] / total, sum[1] / total];
   }
 
   /* ── Couleurs ──────────────────────────────────────────────────────────── */
@@ -254,9 +544,34 @@
       high: color("--map-building-high"),
       depot: color("--map-depot"),
       vehicle: color("--map-vehicle"),
+      chassis: color("--map-vehicle-dark"),
+      glass: color("--map-vehicle-glass"),
+      headlight: color("--map-vehicle-light"),
       // Thème sombre : le sol de la carte y est plus foncé que le gris moyen.
       dark: 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128,
     };
+  }
+
+  /* Les couleurs des matières du camion d'une tournée, dans l'ordre du fichier : rouge, vert, bleu
+     entre 0 et 1, puis la part de la couleur qui ne dépend pas de l'éclairage (les feux brillent). */
+  function truckColors(colors, tone, materials) {
+    const channels = (value) => value.match(/[\d.]+/g).slice(0, 3).map((channel) => channel / 255);
+    const blend = (a, b, t) => a.map((channel, index) => mix(channel, b[index], t));
+    const route = channels(tone);
+    const trim = channels(colors.vehicle);
+    const chassis = channels(colors.chassis);
+    const by = {
+      body: [...route, 0], // cabine
+      cargo: [...route, 0], // caisses, une sur deux éclaircie
+      cargo2: [...blend(route, [1, 1, 1], colors.dark ? 0.45 : 0.3), 0],
+      trim: [...trim, 0], // plateau et ridelles
+      dark: [...chassis, 0], // châssis et pneus
+      glass: [...channels(colors.glass), 0],
+      hub: [...blend(trim, chassis, 0.25), 0], // jantes
+      light: [...channels(colors.headlight), 1], // phares
+      tail: [...channels(colors.depot), 1], // feux arrière
+    };
+    return new Float32Array(materials.flatMap((name) => by[name] || by.trim));
   }
 
   const byRoute = (colors) => [
@@ -448,9 +763,10 @@
 
     let [scale, back] = search(1, 1e-5, 0, fitsFrame);
     if (!fitsCity(scale, back)) [scale, back] = search(scale, scale * 8, back, fitsCity);
-    // Vue rapprochée : le dépôt au centre de la partie dégagée, donc `middle` pixels au-dessus du
-    // centre du cadre. La caméra vise pour cela un point situé un peu en deçà du dépôt.
-    const close = width / CLOSE_SPAN;
+    // Vue rapprochée : le camion suivi (ou le dépôt, tant qu'il y est) au centre de la partie
+    // dégagée, donc `middle` pixels au-dessus du centre du cadre. La caméra vise pour cela un point
+    // situé un peu en deçà.
+    const close = Math.max(width / CLOSE_SPAN, CLOSE_SCALE);
     const near = radians(CLOSE_PITCH);
     return {
       wide: { zoom: zoomFor(scene, scale), pitch, back },
@@ -470,6 +786,243 @@
     return [frame.clientWidth, frame.clientHeight, covered ? host.querySelector(".scene-foot").offsetHeight : 0];
   }
 
+  /* ── Camions ───────────────────────────────────────────────────────────── */
+
+  /* Le camion est dessiné par un calque de la carte écrit pour WebGL. Chaque sommet reçoit la couleur
+     de sa matière, éclairée du même côté que les bâtiments. Les sommets d'une caisse se replient sur
+     son origine quand le chargement `uLoad`, compté en caisses, passe sous son numéro : la caisse
+     entamée s'abaisse, puis disparaît. */
+  const TRUCK_VERTEX = `
+    attribute vec3 aPosition;
+    attribute vec3 aNormal;
+    attribute float aMaterial;
+    attribute vec4 aCrate; // origine de la caisse du sommet, puis son numéro (0 hors des caisses)
+    uniform mat4 uMatrix;
+    uniform vec2 uHeading; // cosinus et sinus du cap, compté depuis l'est
+    uniform float uLoad;
+    uniform vec3 uLight;
+    uniform vec4 uColors[MATERIALS];
+    varying vec3 vColor;
+    void main() {
+      vec3 position = aPosition;
+      if (aCrate.w > 0.5) {
+        float kept = clamp(uLoad - aCrate.w + 1.0, 0.0, 1.0);
+        float girth = smoothstep(0.0, 0.2, kept);
+        position = aCrate.xyz + (position - aCrate.xyz) * vec3(girth, girth, kept);
+      }
+      gl_Position = uMatrix * vec4(position, 1.0);
+      vec3 normal = vec3(
+        aNormal.x * uHeading.x - aNormal.y * uHeading.y,
+        aNormal.x * uHeading.y + aNormal.y * uHeading.x,
+        aNormal.z);
+      vec4 color = uColors[int(aMaterial + 0.5)];
+      float lit = 0.6 + 0.4 * max(dot(normal, uLight), 0.0) + 0.06 * normal.z;
+      vColor = color.rgb * mix(lit, 1.0, color.a);
+    }`;
+  const TRUCK_FRAGMENT = `
+    precision mediump float;
+    uniform float uAlpha;
+    varying vec3 vColor;
+    void main() {
+      gl_FragColor = vec4(vColor * uAlpha, uAlpha);
+    }`;
+  /* L'ombre au sol : une tache sombre qui s'estompe vers ses bords, sous le camion. */
+  const SHADOW_VERTEX = `
+    attribute vec2 aCorner;
+    uniform mat4 uMatrix;
+    uniform vec4 uBox; // centre puis demi-côtés de la tache, en mètres du modèle
+    varying vec2 vCorner;
+    void main() {
+      vCorner = aCorner;
+      gl_Position = uMatrix * vec4(uBox.xy + aCorner * uBox.zw, 0.0, 1.0);
+    }`;
+  const SHADOW_FRAGMENT = `
+    precision mediump float;
+    uniform float uOpacity;
+    varying vec2 vCorner;
+    void main() {
+      gl_FragColor = vec4(0.0, 0.0, 0.0, uOpacity * (1.0 - smoothstep(0.35, 1.0, length(vCorner))));
+    }`;
+
+  function compile(gl, vertex, fragment) {
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    return program;
+  }
+
+  /* De combien les camions sont agrandis. De loin, assez pour rester lisibles : ils mesurent
+     TRUCK_PIXELS pixels de long. De près, TRUCK_SCALE fois : ils tiennent alors dans leur rue et
+     grossissent avec la ville. Entre les deux niveaux de zoom de TRUCK_ZOOMS, leur longueur à l'écran
+     passe de l'une à l'autre. */
+  function truckSize(scene, zoom, length) {
+    const [far, near] = TRUCK_ZOOMS;
+    const level = Math.min(zoom, near);
+    const t = Math.min(1, Math.max(0, (level - far) / (near - far)));
+    const pixels = mix(TRUCK_PIXELS, TRUCK_SCALE * length * scaleAt(scene, near), t);
+    return pixels / (scaleAt(scene, level) * length);
+  }
+
+  /* L'opacité d'un camion là où un bâtiment le cache : entière de loin, où il est un pion posé sur
+     la ville, et celle d'une silhouette de près, où il roule derrière les bâtiments. */
+  function truckGhost(zoom) {
+    return mix(1, GHOST, smooth((zoom - TRUCK_ZOOMS[1]) / 1.5 + 1));
+  }
+
+  /* La matrice qui pose sur la carte un modèle en mètres (avant vers +X, gauche vers +Y, haut vers
+     +Z) : au point `at`, l'avant tourné vers `cos`, `sin` (est, nord), agrandi `size` fois.
+     `projection` est la matrice de MapLibre, qui mène des coordonnées de Mercator à l'écran ; dans ces
+     coordonnées, y grandit vers le sud. */
+  function place(projection, at, cos, sin, size) {
+    const anchor = window.maplibregl.MercatorCoordinate.fromLngLat(at);
+    const k = anchor.meterInMercatorCoordinateUnits() * size;
+    const columns = [
+      [k * cos, -k * sin, 0, 0],
+      [-k * sin, -k * cos, 0, 0],
+      [0, 0, k, 0],
+      [anchor.x, anchor.y, 0, 1],
+    ];
+    const matrix = new Float32Array(16);
+    for (let column = 0; column < 4; column += 1) {
+      for (let row = 0; row < 4; row += 1) {
+        let sum = 0;
+        for (let index = 0; index < 4; index += 1) sum += projection[index * 4 + row] * columns[column][index];
+        matrix[column * 4 + row] = sum;
+      }
+    }
+    return matrix;
+  }
+
+  /* Le calque des camions. L'animation y dépose, à chaque image, les camions à dessiner (`fleet`) :
+     pour chacun sa tournée, le point de sa route où il se trouve, son cap, son chargement en caisses
+     et sa taille (de 0 à 1, pour son apparition). De loin, les camions sont dessinés par-dessus la
+     ville, comme des pions. De près, les bâtiments qui sont devant eux les cachent : il n'en reste
+     alors qu'une silhouette, pour ne pas les perdre de vue. */
+  function createTrucks(scene, model) {
+    let map;
+    let truck;
+    let shadow;
+    const layer = {
+      id: "trucks",
+      type: "custom",
+      renderingMode: "3d",
+      fleet: [],
+      materials: model.materials,
+      palettes: [], // couleurs des matières, par tournée (voir truckColors)
+      shade: 0.25, // opacité de l'ombre au sol
+      onAdd(owner, gl) {
+        map = owner;
+        const locate = (program, attributes, uniforms) => ({
+          program,
+          ...Object.fromEntries(attributes.map((name) => [name, gl.getAttribLocation(program, name)])),
+          ...Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(program, name)])),
+        });
+        truck = locate(
+          compile(gl, TRUCK_VERTEX.replace("MATERIALS", model.materials.length), TRUCK_FRAGMENT),
+          ["aPosition", "aNormal", "aMaterial", "aCrate"],
+          ["uMatrix", "uHeading", "uLoad", "uLight", "uColors", "uAlpha"],
+        );
+        truck.buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, truck.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, model.vertices, gl.STATIC_DRAW);
+        shadow = locate(compile(gl, SHADOW_VERTEX, SHADOW_FRAGMENT), ["aCorner"], ["uMatrix", "uBox", "uOpacity"]);
+        shadow.buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, shadow.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      },
+      render(gl, args) {
+        if (!layer.fleet.length) return;
+        const size = truckSize(scene, map.getZoom(), model.length);
+        // La ligne de conduite passe déjà à droite de la rue, pour un camion vu de près. Agrandi,
+        // le camion s'en écarte d'autant plus : deux pions qui se croisent restent côte à côte.
+        const lane = LANE * model.width * (size - TRUCK_SCALE);
+        const matrices = layer.fleet.map(({ at, cos, sin, grow }) =>
+          place(args.defaultProjectionData.mainMatrix, offset(scene, at, lane * sin, -lane * cos), cos, sin, size * grow),
+        );
+        const pointers = (program, layout) => {
+          gl.useProgram(program.program);
+          gl.bindBuffer(gl.ARRAY_BUFFER, program.buffer);
+          const stride = 4 * layout.reduce((sum, [, count]) => sum + count, 0);
+          let start = 0;
+          for (const [name, count] of layout) {
+            gl.enableVertexAttribArray(program[name]);
+            gl.vertexAttribPointer(program[name], count, gl.FLOAT, false, stride, start);
+            start += 4 * count;
+          }
+          return () => layout.forEach(([name]) => gl.disableVertexAttribArray(program[name]));
+        };
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+        // Les ombres d'abord, posées au sol : les bâtiments qui sont devant elles les cachent.
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthMask(false);
+        let release = pointers(shadow, [["aCorner", 2]]);
+        gl.uniform4f(shadow.uBox, model.centre[0], model.centre[1], 0.66 * model.length, 0.95 * model.width);
+        gl.uniform1f(shadow.uOpacity, layer.shade);
+        for (const matrix of matrices) {
+          gl.uniformMatrix4fv(shadow.uMatrix, false, matrix);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+        release();
+
+        release = pointers(truck, [
+          ["aPosition", 3],
+          ["aNormal", 3],
+          ["aMaterial", 1],
+          ["aCrate", 4],
+        ]);
+        gl.uniform3fv(truck.uLight, LIGHT);
+        const drawFleet = (opacity) => {
+          gl.uniform1f(truck.uAlpha, opacity);
+          layer.fleet.forEach(({ index, cos, sin, load }, number) => {
+            gl.uniformMatrix4fv(truck.uMatrix, false, matrices[number]);
+            gl.uniform2f(truck.uHeading, cos, sin);
+            gl.uniform1f(truck.uLoad, load);
+            gl.uniform4fv(truck.uColors, layer.palettes[index]);
+            gl.drawArrays(gl.TRIANGLES, 0, model.count);
+          });
+        };
+
+        // Puis les camions, en deux temps. D'abord ce que la ville laisse voir d'eux ; le pochoir
+        // retient les pixels dessinés.
+        gl.depthMask(true);
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilMask(0xff);
+        gl.clearStencil(0);
+        gl.clear(gl.STENCIL_BUFFER_BIT);
+        gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        drawFleet(1);
+        // Ensuite ce que les bâtiments cachent, en transparence et ailleurs que sur ces pixels. La
+        // profondeur repart de zéro : les camions ne se cachent plus qu'entre eux. Elle est écrite
+        // seule d'abord, pour que chaque pixel ne reçoive qu'une fois la face la plus proche.
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.colorMask(false, false, false, false);
+        drawFleet(1);
+        gl.colorMask(true, true, true, true);
+        gl.depthMask(false);
+        drawFleet(truckGhost(map.getZoom()));
+        gl.depthMask(true);
+        gl.disable(gl.STENCIL_TEST);
+        release();
+      },
+    };
+    return layer;
+  }
+
   /* ── Carte ─────────────────────────────────────────────────────────────── */
 
   function createMap(container, scene, layers, routes) {
@@ -487,12 +1040,17 @@
       rails: lines(layers.rails),
       roads: lines(layers.roads, (feature) => ({ c: feature.attr })),
       buildings: polygons(layers.buildings, (feature) => ({ h: feature.attr / 2 })),
+      // Chaque client a deux aiguilles de même hauteur : une large, qui se voit de loin, et une fine
+      // pour la vue rapprochée, où la large serait une tour.
       spikes: collection(
-        scene.nodes.map((node, index) => ({
-          type: "Feature",
-          properties: { r: node[3], h: spike(node[2]), n: index },
-          geometry: { type: "Polygon", coordinates: ring(scene, node, 5.5, 6) },
-        })),
+        scene.nodes.flatMap((node, index) =>
+          NEEDLES.map((radius, slim) => ({
+            type: "Feature",
+            id: needleId(scene, index, slim), // l'animation règle la hauteur de l'aiguille par cet identifiant
+            properties: { r: node[3], h: spike(node[2]), n: index, slim },
+            geometry: { type: "Polygon", coordinates: ring(scene, node, radius, 6) },
+          })),
+        ),
       ),
       customers: collection(
         scene.nodes.map((node, index) => ({
@@ -511,10 +1069,10 @@
       depot_point: collection([
         { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: scene.depot } },
       ]),
-      vehicles: collection([]),
     };
 
-    const widths = (from, to) => ["interpolate", ["exponential", 2], ["zoom"], 12, from, 17, to];
+    // Passé le zoom 17, une largeur double à chaque niveau : elle reste la même sur le terrain.
+    const widths = (from, to) => ["interpolate", ["exponential", 2], ["zoom"], 12, from, 17, to, 20, 8 * to];
     const style = {
       version: 8,
       sources: Object.fromEntries(
@@ -553,6 +1111,8 @@
               ["match", ["get", "c"], 0, 1.1, 1, 0.5, 0.25],
               17,
               ["match", ["get", "c"], 0, 22, 1, 13, 7],
+              20,
+              ["match", ["get", "c"], 0, 176, 1, 104, 56],
             ],
           },
         },
@@ -574,14 +1134,14 @@
           type: "line",
           source: id,
           layout,
-          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 20], "line-blur": 7 },
+          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 6, 16, 20, 19, 44], "line-blur": 7 },
         },
         {
           id,
           type: "line",
           source: id,
           layout,
-          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.2, 16, 6.5] },
+          paint: { "line-width": ["interpolate", ["linear"], ["zoom"], 12, 2.2, 16, 6.5, 19, 14] },
         },
       );
     }
@@ -608,16 +1168,28 @@
           "fill-extrusion-opacity": 0.88,
         },
       },
-      {
-        id: "spikes",
+      // Les aiguilles larges s'effacent quand la caméra s'approche, au profit des fines.
+      ...NEEDLE_LAYERS.map((id, slim) => ({
+        id,
         type: "fill-extrusion",
         source: "spikes",
+        filter: ["==", ["get", "slim"], slim],
         paint: {
-          "fill-extrusion-height": ["get", "h"],
+          // `k` : la part de l'aiguille déjà élevée, que l'animation règle pour chaque client.
+          "fill-extrusion-height": ["*", ["get", "h"], ["number", ["feature-state", "k"], 1]],
           "fill-extrusion-color": byRoute(colors.routes),
           "fill-extrusion-vertical-gradient": false,
+          "fill-extrusion-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            TRUCK_ZOOMS[1] - 1.5,
+            1 - slim,
+            TRUCK_ZOOMS[1],
+            slim,
+          ],
         },
-      },
+      })),
       {
         id: "depot",
         type: "fill-extrusion",
@@ -636,17 +1208,6 @@
         },
         paint: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 13.4, 1, 14.2, 0] },
       },
-      {
-        id: "vehicles",
-        type: "circle",
-        source: "vehicles",
-        paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 3, 16, 7],
-          "circle-color": colors.vehicle,
-          "circle-stroke-color": byRoute(colors.routes),
-          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 12, 1.6, 16, 3],
-        },
-      },
     );
 
     const view = views(scene, ...layout()).wide;
@@ -658,7 +1219,7 @@
       pitch: view.pitch,
       bearing: BEARING,
       minZoom: view.zoom - 0.01, // on ne recule pas au-delà de la vue d'ensemble
-      maxZoom: 17.5,
+      maxZoom: 20,
       maxPitch: MAX_PITCH,
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       renderWorldCopies: false,
@@ -692,8 +1253,15 @@
     return map;
   }
 
-  function applyTheme(map, routes) {
+  function applyTheme(map, routes, trucks) {
     const colors = palette();
+    if (trucks) {
+      for (const route of routes) {
+        const tone = colors.routes[route.index % ROUTE_COLORS];
+        trucks.palettes[route.index] = truckColors(colors, tone, trucks.materials);
+      }
+      trucks.shade = colors.dark ? 0.42 : 0.3;
+    }
     const routeColor = byRoute(colors.routes);
     map.setPaintProperty("land", "background-color", colors.land);
     map.setPaintProperty("water", "fill-color", colors.water);
@@ -705,10 +1273,8 @@
     map.setPaintProperty("buildings", "fill-extrusion-color", byHeight(colors));
     map.setPaintProperty("customers", "circle-color", routeColor);
     map.setPaintProperty("customers", "circle-stroke-color", colors.land);
-    map.setPaintProperty("spikes", "fill-extrusion-color", routeColor);
+    for (const id of NEEDLE_LAYERS) map.setPaintProperty(id, "fill-extrusion-color", routeColor);
     map.setPaintProperty("depot", "fill-extrusion-color", colors.depot);
-    map.setPaintProperty("vehicles", "circle-color", colors.vehicle);
-    map.setPaintProperty("vehicles", "circle-stroke-color", routeColor);
     map.setLight({
       anchor: "map",
       position: [1.3, 215, 38],
@@ -740,20 +1306,79 @@
     return ["interpolate", ["linear"], ["line-progress"], ...stops];
   }
 
-  function start(map, scene, routes) {
+  function start(map, scene, routes, model) {
     const canvas = map.getCanvas();
     const container = map.getContainer();
-    let colors = applyTheme(map, routes);
+    // Sans le calque des camions (programme refusé par la carte graphique), l'animation se joue sans eux.
+    let trucks = createTrucks(scene, model);
+    try {
+      map.addLayer(trucks);
+    } catch (error) {
+      console.warn("Camions indisponibles.", error);
+      trucks = null;
+    }
+    routes.forEach((route) => planRoute(scene, route, model));
+    // La caméra ouvre chaque tour d'animation sur un camion différent : d'abord celui qui atteint son
+    // premier client le plus tôt, pour qu'une livraison se voie sans attendre.
+    const tours = [...routes].sort((a, b) => a.stops[0].time - b.stops[0].time);
+
+    /* Prépare le tour d'animation numéro `lap` : l'heure de départ de chaque camion, les camions que
+       la caméra suit l'un après l'autre (`follows` : pour chacun, l'instant du cycle où elle descend
+       vers lui et celui où elle le quitte, en ms) et la durée du cycle.
+
+       Les camions quittent le dépôt l'un après l'autre, celui que la caméra suit d'abord en tête.
+       Elle reste STAY ms près d'un camion, ou moins s'il livre son dernier client entre-temps,
+       remonte montrer la vue d'ensemble pendant GLANCE ms, puis redescend vers un autre camion, et
+       ainsi de suite tant qu'il reste des livraisons à voir. */
+    function stage(lap) {
+      const first = tours[lap % tours.length];
+      [first, ...routes.filter((route) => route !== first)].forEach((route, rank) => {
+        route.departure = rank * GAP;
+      });
+      const at = (route, time) => HOLD + (route.departure + time) * 1000; // instant du cycle, en ms
+      const emptied = (route) => at(route, route.stops[route.stops.length - 1].time + DWELL);
+      const visits = new Map(routes.map((route) => [route, 0])); // combien de fois chaque camion a été suivi
+      const follows = [];
+      let from = HOLD - DIVE * 0.3;
+      for (;;) {
+        // La caméra est près du camion entre ces deux instants.
+        const [down, up] = [from + DIVE, from + DIVE + STAY];
+        /* Les livraisons qu'il reste à voir à un camion une fois la caméra descendue, avant `before`. */
+        const left = (route, before = Infinity) =>
+          route.stops.filter((stop) => at(route, stop.time) > down && at(route, stop.time) < before).length;
+        // Le camion suivant : un autre que celui que la caméra quitte, tant qu'il en reste. De
+        // préférence un camion qui livre pendant qu'elle est là ; puis le moins souvent suivi ; puis
+        // celui qui livre alors le plus de clients.
+        const previous = follows.length ? follows[follows.length - 1].route : null;
+        let pool = routes.filter((route) => route !== previous && left(route));
+        if (!pool.length) pool = routes.filter((route) => left(route));
+        if (!pool.length && follows.length) break;
+        const score = (route) => 1e6 * Math.min(left(route, up), 1) - 1e3 * visits.get(route) + left(route, up);
+        const next = follows.length ? pool.reduce((best, route) => (score(route) > score(best) ? route : best)) : first;
+        // Elle ne quitte pas un camion pendant une livraison, ni juste avant : elle la regarde finir.
+        const ends = next.stops.map((stop) => at(next, stop.time + DWELL));
+        const due = ends.find((end) => end > up - 1000 && end < up + LINGER);
+        const until = Math.min(due ? due + 1000 : up, Math.max(down, emptied(next)));
+        follows.push({ route: next, from, until });
+        visits.set(next, visits.get(next) + 1);
+        from = until + DIVE + GLANCE;
+      }
+      // Le cycle s'achève quand tous les camions sont rentrés et que la caméra est remontée.
+      const home = Math.max(...routes.map((route) => at(route, route.duration)));
+      return { follows, cycle: Math.max(home + DIVE / 2, follows[follows.length - 1].until + DIVE) };
+    }
+
+    let plan = stage(0);
+    let colors = applyTheme(map, routes, trucks);
     let view = views(scene, ...layout());
     let drag = null;
     let aside = { left: 0, top: 0 }; // place que la présentation occupe devant la carte, en pixels
-    const drawing = (Math.max(...routes.map((route) => route.length)) / SPEED) * 1000;
-    const cycle = HOLD + drawing + DIVE / 2; // solution complète, trajet des véhicules, fin de la remontée
     const state = {
       playing: !reducedMotion.matches,
       auto: true, // la caméra suit son programme (faux dès que le visiteur la déplace)
       visible: true,
       clock: 0, // position dans le cycle, en ms
+      lap: 0, // nombre de cycles déjà joués : il désigne le camion sur lequel la caméra ouvre le tour
       bearing: BEARING,
       last: 0,
       request: 0,
@@ -761,14 +1386,20 @@
       blend: null, // retour progressif de la caméra vers son programme
       drawn: null,
       vehicles: 0,
+      needles: [], // part déjà élevée de l'aiguille de chaque client, de 0 à 1
     };
 
-    /* Où en est la caméra entre la vue d'ensemble (0) et la vue rapprochée (1). */
-    const closeness = () => {
-      const down = smooth((state.clock - (HOLD - DIVE * 0.3)) / DIVE);
-      const up = smooth((state.clock - (cycle - DIVE)) / DIVE);
-      return down - up;
-    };
+    /* Le camion que la caméra suit, ou le dernier vers lequel elle est descendue. */
+    const followed = () =>
+      plan.follows.reduce((current, follow) => (follow.from <= state.clock ? follow : current)).route;
+
+    /* Où en est la caméra entre la vue d'ensemble (0) et la vue rapprochée (1) : elle descend vers
+       chaque camion qu'elle suit, et remonte quand elle le quitte. */
+    const closeness = () =>
+      plan.follows.reduce(
+        (sum, { from, until }) => sum + smooth((state.clock - from) / DIVE) - smooth((state.clock - until) / DIVE),
+        0,
+      );
 
     /* La place que prend la présentation devant la carte : à gauche sur un écran large, en haut
        sinon. Mesurée dans la section, elle ne dépend pas du défilement. */
@@ -796,7 +1427,9 @@
       const back = view.wide.back;
       const wide = offset(scene, scene.centre, -back * Math.sin(heading), -back * Math.cos(heading));
       const near = view.close.back;
-      const close = offset(scene, scene.depot, -near * Math.sin(heading), -near * Math.cos(heading));
+      const route = followed();
+      const target = focus(scene, route, (state.clock - HOLD) / 1000 - route.departure);
+      const close = offset(scene, target, -near * Math.sin(heading), -near * Math.cos(heading));
       return {
         center: [mix(wide[0], close[0], k), mix(wide[1], close[1], k)],
         zoom: mix(view.wide.zoom, view.close.zoom, k),
@@ -821,14 +1454,25 @@
       map.jumpTo(target);
     }
 
+    /* Règle la hauteur de l'aiguille d'un client : `k` va de 0 (pas encore livré) à 1. */
+    function raise(node, k) {
+      const value = Math.round(k * 50) / 50;
+      if (state.needles[node] === value) return;
+      state.needles[node] = value;
+      for (const slim of [0, 1]) {
+        map.setFeatureState({ source: "spikes", id: needleId(scene, node, slim) }, { k: value });
+      }
+    }
+
     function draw() {
       const travelling = state.clock > HOLD;
       const elapsed = (state.clock - HOLD) / 1000;
       const fading = Math.min(1, Math.max(0, (HOLD - state.clock) / FADE));
-      const vehicles = [];
+      const fleet = [];
       for (const route of routes) {
-        const distance = travelling ? Math.min(route.length, elapsed * SPEED) : route.length;
-        const progress = distance / route.length;
+        const time = elapsed - route.departure; // secondes depuis le départ du camion
+        const now = travelling ? advance(scene, route, time) : { distance: route.length };
+        const progress = now.distance / route.length;
         const key = travelling ? progress.toFixed(4) : `f${fading.toFixed(2)}`;
         if (route.key !== key || state.drawn !== colors) {
           route.key = key;
@@ -836,17 +1480,25 @@
           const paint = travelling ? gradient(value, progress, 1) : gradient(value, 1, fading);
           map.setPaintProperty(`route-${route.index}`, "line-gradient", paint);
         }
-        if (travelling && progress < 1) {
-          vehicles.push({
-            type: "Feature",
-            properties: { r: route.index },
-            geometry: { type: "Point", coordinates: pointAt(route, distance) },
+        // Les aiguilles s'effacent avec la solution, puis chacune s'élève quand son client est livré.
+        for (const stop of route.stops) raise(stop.node, smooth(travelling ? (time - stop.time) / RISE : fading));
+        if (trucks && travelling && time > 0 && time < route.duration) {
+          fleet.push({
+            index: route.index,
+            at: now.at,
+            cos: Math.cos(now.heading),
+            sin: Math.sin(now.heading),
+            load: now.load,
+            grow: smooth(time / POP) * smooth((route.duration - time) / POP),
           });
         }
       }
       state.drawn = colors;
-      if (vehicles.length || state.vehicles) map.getSource("vehicles").setData(collection(vehicles));
-      state.vehicles = vehicles.length;
+      if (trucks) {
+        trucks.fleet = fleet;
+        if (fleet.length || state.vehicles) map.triggerRepaint();
+      }
+      state.vehicles = fleet.length;
     }
 
     /* Rend la main au programme de la caméra, en partant de là où le visiteur l'a laissée. */
@@ -875,7 +1527,13 @@
       const delta = Math.min(now - (state.last || now), 100);
       state.last = now;
       if (state.playing) {
-        state.clock = (state.clock + delta) % cycle;
+        state.clock += delta;
+        if (state.clock >= plan.cycle) {
+          // Tour suivant : la caméra l'ouvrira sur un autre camion.
+          state.clock -= plan.cycle;
+          state.lap += 1;
+          plan = stage(state.lap);
+        }
         if (!state.auto && now > state.resumeAt && !drag && !map.isMoving()) resumeCamera(now);
         if (state.auto) {
           state.bearing += (ORBIT * delta) / 1000;
@@ -981,7 +1639,7 @@
     const showTip = (event) => {
       const [feature] = drag
         ? []
-        : map.queryRenderedFeatures(event.point, { layers: ["depot", "depot-star", "spikes", "customers"] });
+        : map.queryRenderedFeatures(event.point, { layers: ["depot", "depot-star", ...NEEDLE_LAYERS, "customers"] });
       canvas.style.cursor = feature ? "pointer" : "";
       tip.hidden = !feature;
       if (!feature) return;
@@ -1002,7 +1660,7 @@
 
     // Changement de thème : par le bouton de l'en-tête (attribut data-theme) ou par le système.
     const retheme = () => {
-      colors = applyTheme(map, routes);
+      colors = applyTheme(map, routes, trucks);
       draw();
     };
     new MutationObserver(retheme).observe(document.documentElement, {
@@ -1051,7 +1709,7 @@
   }
 
   async function init() {
-    const [{ scene, layers }] = await Promise.all([
+    const [{ scene, layers, truck }] = await Promise.all([
       fetchScene(),
       loadScript(assets.script),
       loadStyle(assets.style),
@@ -1068,7 +1726,7 @@
     const map = createMap(container, scene, layers, routes);
     // À l'événement « load », la carte a déjà été dessinée une fois en entier : elle peut apparaître.
     map.once("load", () => {
-      start(map, scene, routes);
+      start(map, scene, routes, truck);
       host.classList.add("is-live");
     });
   }

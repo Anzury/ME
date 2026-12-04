@@ -6,3 +6,6 @@ __pycache__/
 
 # Documents de travail personnels : jamais publiés (le dépôt est public).
 docs/
+
+# Copies de sauvegarde que Blender écrit à côté de models/truck.blend.
+*.blend1

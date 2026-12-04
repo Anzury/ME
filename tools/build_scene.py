@@ -67,6 +67,10 @@ DATA_RADIUS = 7500
 # et placés sur une grille d'un mètre, les plus petits et les dessertes sont omis.
 DETAIL_RADIUS = 3300
 UNIT = 0.5  # pas de la grille sur laquelle les coordonnées sont arrondies, en mètres
+# Les limites de vitesse d'une tournée se lisent sur le graphe routier : son tracé y est comparé tous
+# les SAMPLE mètres, et un tronçon de rue ne compte que s'il passe à moins de ROAD_REACH mètres.
+SAMPLE = 10
+ROAD_REACH = 8
 EARTH_RADIUS = 6371008.8
 LON0 = (SCENE["west"] + SCENE["east"]) / 2
 LAT0 = (SCENE["south"] + SCENE["north"]) / 2
@@ -113,6 +117,76 @@ BDTOPO = "https://data.geopf.fr/wfs/ows"
 # ── Étape 1 : l'instance et sa solution (exécutée par le Python de MAMUT-routing) ────────────
 
 
+def road_segments(graph):
+    """Les tronçons d'un graphe routier détaillé, où chaque arête est un segment de rue.
+
+    Renvoie leurs deux bouts, en mètres dans le repère du graphe, la limite de vitesse de chacun en
+    km/h, la fonction qui place un point (longitude, latitude) dans ce repère, et la limite retenue
+    faute de mieux. La limite d'un tronçon est celle que MAMUT-routing-tools donne à sa classe de
+    route : c'est avec elle que la métrique « fastest » calcule les temps de trajet de l'instance.
+    """
+    import numpy as np
+    from mamut_routing_tools.geo import LLA, enu_from_lla
+    from mamut_routing_tools.roadgraph.build import SPEED_ROADS_URBAN
+    from mamut_routing_tools.roadgraph.classes import ROAD_CLASSES
+
+    def place(lon, lat):
+        enu = enu_from_lla(LLA(lat, lon), graph.ref_lla)
+        return (enu.east, enu.north)
+
+    return {
+        "tails": np.array([graph.node_enu[tail][:2] for tail, _ in graph.edges], dtype=float),
+        "heads": np.array([graph.node_enu[head][:2] for _, head in graph.edges], dtype=float),
+        "limits": np.array([SPEED_ROADS_URBAN[road_class] for road_class in graph.edge_class], dtype=float),
+        "place": place,
+        "default": SPEED_ROADS_URBAN[ROAD_CLASSES["residential"]],
+    }
+
+
+def arc_limits(roads, arc):
+    """Les limites de vitesse le long d'un arc, et sa longueur en mètres.
+
+    L'arc est comparé au graphe tous les SAMPLE mètres : chaque point prend la limite du tronçon le
+    plus proche parmi ceux qui vont dans le même sens que lui, ce qui écarte les rues que l'arc ne
+    fait que croiser. Le résultat liste les changements de limite : des couples (distance depuis le
+    début de l'arc en mètres, limite en km/h), le premier à la distance 0.
+    """
+    import numpy as np
+
+    points = np.array([roads["place"](lon, lat) for lon, lat in arc], dtype=float)
+    # Seuls les tronçons voisins de l'arc sont comparés.
+    low, high = points.min(axis=0) - 30, points.max(axis=0) + 30
+    tails, heads = roads["tails"], roads["heads"]
+    near = (np.maximum(tails, heads) >= low).all(axis=1) & (np.minimum(tails, heads) <= high).all(axis=1)
+    tails, deltas, limits = tails[near], (heads - tails)[near], roads["limits"][near]
+    lengths = np.maximum(np.hypot(deltas[:, 0], deltas[:, 1]), 1e-9)
+
+    samples, done = [], 0.0  # la distance de chaque point comparé, et sa limite (None s'il est loin de tout)
+    for a, b in zip(points, points[1:]):
+        step = b - a
+        length = float(np.hypot(step[0], step[1]))
+        count = max(1, round(length / SAMPLE)) if length and len(limits) else 0
+        for index in range(count):
+            point = a + step * (index + 0.5) / count
+            along = np.clip(((point - tails) * deltas).sum(axis=1) / lengths**2, 0, 1)
+            offsets = tails + along[:, None] * deltas - point
+            gaps = np.hypot(offsets[:, 0], offsets[:, 1])
+            gaps[np.abs(deltas @ step) < 0.8 * lengths * length] = np.inf  # tronçons d'un autre sens
+            best = int(np.argmin(gaps))
+            samples.append((done + length * index / count, limits[best] if gaps[best] <= ROAD_REACH else None))
+        done += length
+
+    # Un point loin de tout tronçon garde la limite du point qui le précède.
+    known = [limit for _, limit in samples if limit is not None]
+    current = known[0] if known else roads["default"]
+    changes = [[0, int(current)]]
+    for distance, limit in samples:
+        current = current if limit is None else limit
+        if changes[-1][1] != int(current):
+            changes.append([round(distance, 1), int(current)])
+    return changes, done
+
+
 def stage_instance(mamut_root, out_path, resolve):
     """Génère l'instance, la résout et trace chaque arc de la solution sur le graphe routier."""
     from mamut_routing_tools.geometry.materialize import (
@@ -120,7 +194,7 @@ def stage_instance(mamut_root, out_path, resolve):
         graph_node_maps,
         node_coordinates_map,
     )
-    from mamut_routing_tools.roadgraph.build import road_graph_candidates
+    from mamut_routing_tools.roadgraph.build import load_road_graph, road_graph_candidates
 
     tools = Path(sys.executable).with_name("mamut-tools")
     osm_path = mamut_root / "osmdata" / f"{INSTANCE['city']}.osm"
@@ -174,6 +248,8 @@ def stage_instance(mamut_root, out_path, resolve):
         )
     ]
     road_cache = (meta.get("road_cache") or {}).get(metric) or {}
+    # Les limites de vitesse se lisent sur le graphe le plus détaillé, où aucune rue ne manque.
+    roads = road_segments(load_road_graph(osm_path, only_intersections=False, trim_to_connected=False))
 
     def arc(a, b):
         """Le tracé de l'arc a -> b le long des rues, et s'il a fallu se rabattre sur une ligne droite."""
@@ -189,12 +265,15 @@ def stage_instance(mamut_root, out_path, resolve):
     routes, straight = [], 0
     for stops in solution["routes"]:
         sequence = [ordered[0], *(ordered[stop] for stop in stops), ordered[0]]
-        arcs = []
+        arcs, speeds = [], []
         for a, b in zip(sequence, sequence[1:]):
             line, fallback = arc(a, b)
             straight += fallback
             arcs.append(line)
-        routes.append({"stops": stops, "load": sum(int(ordered[stop]["demand"]) for stop in stops), "arcs": arcs})
+            changes, length = arc_limits(roads, line)
+            speeds.append({"length": length, "limits": changes})
+        load = sum(int(ordered[stop]["demand"]) for stop in stops)
+        routes.append({"stops": stops, "load": load, "arcs": arcs, "speeds": speeds})
 
     report = solution.get("metadata", {}).get("bks_metadata", {})
     payload = {
@@ -553,20 +632,43 @@ def build_city(disc, centre):
 # ── Étape 3 : les tournées et le dessin de repli ─────────────────────────────────────────
 
 
+def extend_limits(changes, speeds, done, drawn):
+    """Ajoute à `changes` les limites de vitesse d'un arc, et renvoie la distance où il finit.
+
+    `changes` liste les changements de limite d'une tournée : des couples (distance depuis le dépôt
+    en mètres, limite en km/h). L'arc commence à `done` mètres du dépôt et son tracé final mesure
+    `drawn` mètres ; `speeds` vient d'arc_limits, qui compte les distances sur le tracé d'origine.
+    """
+    scale = drawn / speeds["length"] if speeds["length"] else 0
+    for distance, limit in speeds["limits"]:
+        at = round(done + distance * scale)
+        if changes and changes[-1][0] == at:
+            changes.pop()  # tronçon de moins d'un mètre : la limite suivante le remplace
+        if not changes or changes[-1][1] != limit:
+            changes.append([at, limit])
+    return done + drawn
+
+
 def build_routes(instance):
-    """La couche des tournées (une partie par arc) et la longueur de chaque tournée en mètres."""
+    """La couche des tournées (une partie par arc), puis pour chaque tournée sa longueur en mètres et
+    ses limites de vitesse (voir extend_limits)."""
     from shapely.geometry import LineString
 
-    features, lengths = [], []
+    features, lengths, limits = [], [], []
     for index, route in enumerate(instance["routes"]):
-        parts, length = [], 0.0
-        for arc in route["arcs"]:
+        parts, length, changes, done = [], 0.0, [], 0.0
+        for arc, speeds in zip(route["arcs"], route["speeds"]):
             line = LineString([xy(lon, lat) for lon, lat in arc])
             length += line.length
-            parts.append(grid(line.simplify(1.0).coords))
+            points = grid(line.simplify(1.0).coords)
+            parts.append(points)
+            # Les distances se comptent sur le tracé final, comme le fait static/map.js.
+            drawn = sum(math.dist(a, b) for a, b in zip(points, points[1:])) * UNIT
+            done = extend_limits(changes, speeds, done, drawn)
         features.append((index, parts))
         lengths.append(length)
-    return features, lengths
+        limits.append(changes)
+    return features, lengths, limits
 
 
 def build_poster(instance, water, centre, half=DATA_RADIUS, size=1000):
@@ -637,7 +739,7 @@ def main():
 
     disc, centre, reach = scene_disc(instance)
     layers, water = build_city(disc, centre)
-    route_features, lengths = build_routes(instance)
+    route_features, lengths, limits = build_routes(instance)
     packed = pack([*layers, route_features])
     deflate = zlib.compressobj(9, zlib.DEFLATED, -15)
     compressed = deflate.compress(packed) + deflate.flush()
@@ -669,9 +771,19 @@ def main():
             for index, node in enumerate(nodes)
             if index
         ],
+        # `order` : les clients de la tournée dans l'ordre de visite, par leur rang dans `nodes`.
+        # static/map.js s'en sert pour vider chaque camion de la bonne quantité à chaque arrêt.
+        # `limits` : les limites de vitesse le long de la tournée, des couples (distance depuis le
+        # dépôt en mètres, limite en km/h à partir de là). Les camions de l'animation les respectent.
         "routes": [
-            {"stops": len(route["stops"]), "load": route["load"], "length": round(length)}
-            for route, length in zip(instance["routes"], lengths)
+            {
+                "stops": len(route["stops"]),
+                "load": route["load"],
+                "length": round(length),
+                "order": [stop - 1 for stop in route["stops"]],
+                "limits": changes,
+            }
+            for route, length, changes in zip(instance["routes"], lengths, limits)
         ],
         "poster": build_poster(instance, water, centre),
     }
